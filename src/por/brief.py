@@ -12,9 +12,11 @@ from pydantic import (
 )
 
 from por.data_platform.evidence import CaseId, ResearchCase
+from por.images import MAX_IMAGES, MAX_IMAGES_BYTES, ImageInput, encoded_size
 
 MAX_CLARIFICATIONS = 3
 MAX_EDITS = 3
+MAX_AI_EDITS = 3
 BriefText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)
 ]
@@ -33,6 +35,16 @@ class ResearchRequest(BaseModel):
         ]
         | None
     ) = None
+    images: list[ImageInput] = Field(default_factory=list, max_length=MAX_IMAGES)
+
+    @model_validator(mode="after")
+    def validate_upload_size(self) -> "ResearchRequest":
+        if (
+            sum(len(item.data) for item in self.images)
+            > encoded_size(MAX_IMAGES_BYTES) + 4 * MAX_IMAGES
+        ):
+            raise ValueError("Images exceed the total byte limit.")
+        return self
 
     def question(self, case: ResearchCase) -> str:
         text = (
@@ -96,11 +108,25 @@ class Approval(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: PositiveInt
-    decision: Literal["approve", "reject", "edit"]
+    decision: Literal["approve", "reject", "edit", "revise"]
     brief_md: BriefText | None = None
+    feedback: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+        ]
+        | None
+    ) = None
 
     @model_validator(mode="after")
     def validate_edit(self) -> "Approval":
         if (self.decision == "edit") != (self.brief_md is not None):
             raise ValueError("Editing requires replacement Brief Markdown.")
+        if (self.decision == "revise") != (self.feedback is not None):
+            raise ValueError("AI revision requires feedback.")
         return self
+
+
+class BriefRevision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    brief_md: BriefText

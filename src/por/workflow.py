@@ -11,7 +11,7 @@ from openai import APIStatusError
 
 from por import runs, runtime
 from por.agents import SpecialistExecutionError
-from por.brief import MAX_CLARIFICATIONS, MAX_EDITS
+from por.brief import MAX_AI_EDITS, MAX_CLARIFICATIONS, MAX_EDITS
 from por.config import Settings, database_url, positive_env
 from por.report import InvalidReport
 
@@ -20,35 +20,34 @@ async def _tx(name, operation, *args):
     return await asyncio.to_thread(runs.transaction, name, operation, *args)
 
 
-async def _wait_for_human(run_id, kind, version, values, seconds, deadline=None):
-    deadline = await _tx(
+async def _wait_for_human(run_id, kind, values, seconds, prior=None):
+    wait = await _tx(
         "por.open_interaction",
         runs.open_interaction,
         run_id,
         kind,
-        version,
         values,
         seconds,
-        deadline,
+        prior,
     )
     command = await DBOS.recv_async(
-        runs.HUMAN_TOPIC, timeout_seconds=max(0, deadline - time())
+        runs.human_topic(wait["generation"]),
+        timeout_seconds=max(0, wait["expires_at"] - time()),
     )
     if command is not None:
         if command["kind"] == "cancel":
             raise runs.RunCancelled("Run cancelled while waiting for human input.")
-        if command["kind"] != kind or command["version"] != version:
+        if command["kind"] != kind or command["version"] != wait["version"]:
             raise ValueError(
                 "The journaled decision differs from the pending interaction."
             )
-    return command, deadline
+    return command, wait
 
 
 async def _approved_brief(
     run_id: str, question: str, settings: Settings
 ) -> tuple[dict | None, str]:
     replies = []
-    version = 1
     limit = settings.interaction_timeout_seconds
 
     while True:
@@ -64,12 +63,12 @@ async def _approved_brief(
             replies,
             may_ask,
         )
+        await _tx("por.plan_completed", runs.plan_completed, run_id, decision["action"])
         if decision["action"] == "ready":
             break
         reply, _ = await _wait_for_human(
             run_id,
             "clarification",
-            version,
             {"questions": decision["questions"]},
             limit,
         )
@@ -82,19 +81,25 @@ async def _approved_brief(
                 "skip": reply["skip"],
             }
         )
-        version += 1
         await _tx("por.resume_planning", runs.set_phase, run_id, "planning")
 
     brief_md = decision["brief_md"]
-    deadline = None
-    for edits_remaining in range(MAX_EDITS, -1, -1):
-        approval, deadline = await _wait_for_human(
+    wait = None
+    edits_remaining, ai_remaining = MAX_EDITS, MAX_AI_EDITS
+    updated_by = ai_error = None
+    while True:
+        approval, wait = await _wait_for_human(
             run_id,
             "approval",
-            version,
-            {"brief_md": brief_md, "edits_remaining": edits_remaining},
+            {
+                "brief_md": brief_md,
+                "edits_remaining": edits_remaining,
+                "ai_edits_remaining": ai_remaining,
+                "updated_by": updated_by,
+                "ai_error": ai_error,
+            },
             limit,
-            deadline,
+            wait,
         )
         if approval is None:
             return None, "expired"
@@ -102,24 +107,72 @@ async def _approved_brief(
             return None, "rejected"
         if approval["decision"] == "approve":
             return {
-                "version": version,
+                "version": wait["version"],
                 "markdown": brief_md,
                 "clarifications": replies,
             }, "research"
-        brief_md = approval["brief_md"]
-        version += 1
-    raise ValueError("The approval journal exceeded the edit limit.")
+        updated_by = ai_error = None
+        if approval["decision"] == "edit":
+            brief_md = approval["brief_md"]
+            edits_remaining -= 1
+            updated_by = "manual"
+        else:
+            await _tx(
+                "por.revision_started",
+                runs.set_phase,
+                run_id,
+                "revising_brief",
+                "brief_revision_started",
+            )
+            revision = await DBOS.run_step_async(
+                {"name": "por.revise_brief"},
+                runtime.revise_brief,
+                run_id,
+                question,
+                replies,
+                brief_md,
+                approval["feedback"],
+                settings,
+            )
+            ai_error = revision.get("error")
+            if ai_error is None:
+                brief_md = revision["brief_md"]
+                ai_remaining -= 1
+                updated_by = "ai"
 
 
 @DBOS.workflow(name=runs.WORKFLOW)
 async def run_workflow(run_id: str) -> str:
     stage = "planning"
+    execution = None
     try:
         # Physical receipts belong to executor attempts and deliberately are not replayed.
-        await asyncio.to_thread(runs.begin_attempt, run_id)
+        generation = await asyncio.to_thread(runs.begin_attempt, run_id)
+        execution = runs.execution_generation.set((run_id, generation))
         request = await _tx("por.begin", runs.begin_run, run_id)
         settings = Settings.model_validate(request["configuration"])
         question = request["question"]
+        if request["request"].get("images"):
+            stage = "image"
+            await _tx(
+                "por.image_started",
+                runs.set_phase,
+                run_id,
+                "understanding_images",
+                "image_understanding_started",
+            )
+            recognized = await DBOS.run_step_async(
+                {"name": "por.understand_images"},
+                runtime.understand_images,
+                run_id,
+                question,
+                settings,
+            )
+            await _tx("por.image_ready", runs.store_image_context, run_id, recognized)
+            question += (
+                "\n\n用户上传图片的识别结果（用户提供材料，待独立核实）\n" + recognized
+            )
+        stage = "planning"
         brief, outcome = await _approved_brief(run_id, question, settings)
         if brief is None:
             return await _tx("por.finish", runs.finish, run_id, outcome)
@@ -167,6 +220,7 @@ async def run_workflow(run_id: str) -> str:
             error,
             (
                 InvalidReport,
+                runtime.VisionInputError,
                 SpecialistExecutionError,
                 runs.CallLimitReached,
                 runs.TokenLimitReached,
@@ -179,6 +233,9 @@ async def run_workflow(run_id: str) -> str:
                 f"Research failed in {stage} ({failure['kind']})."
             ) from None
         return outcome
+    finally:
+        if execution is not None:
+            runs.execution_generation.reset(execution)
 
 
 def launch_worker(executor_id: str) -> None:

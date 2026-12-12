@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from uuid import uuid4
 
+import httpx
 from agents import RunConfig, RunHooks
 from agents.tool_context import ToolContext
 
@@ -181,8 +182,14 @@ async def tool_call(context: ToolContext[Invocation], *, search: bool):
     except asyncio.CancelledError:
         await asyncio.to_thread(runs.settle_tool, run_id, receipt, "unconfirmed")
         raise
-    except Exception:
-        await asyncio.to_thread(runs.settle_tool, run_id, receipt, "failed")
+    except Exception as exc:
+        unknown = (httpx.TransportError, ConnectionError, TimeoutError)
+        status = (
+            "unconfirmed"
+            if isinstance(exc, unknown) or isinstance(exc.__cause__, unknown)
+            else "failed"
+        )
+        await asyncio.to_thread(runs.settle_tool, run_id, receipt, status)
         raise
     else:
         await asyncio.to_thread(runs.settle_tool, run_id, receipt, "returned")

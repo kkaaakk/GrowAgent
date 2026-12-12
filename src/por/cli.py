@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+from base64 import b64encode
 from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from por.config import ConfigurationError
+from por.images import MAX_IMAGE_BYTES
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -25,6 +27,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     submit = commands.add_parser("run", help="Submit a research Run.")
     submit.add_argument("--case", default="xibei-2025-09", choices=["xibei-2025-09"])
     submit.add_argument("--focus")
+    submit.add_argument("--image", action="append", type=Path, default=[])
     submit.add_argument(
         "--key", help="Reuse this key when retrying the same submission."
     )
@@ -36,6 +39,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     commands.add_parser("cancel", help="Request cancellation.").add_argument(
         "run_id", type=UUID
+    )
+    retry = commands.add_parser("retry", help="Recover a failed or cancelled Run.")
+    retry.add_argument("run_id", type=UUID)
+    retry.add_argument(
+        "--key", required=True, help="Reuse this key if the Retry response is lost."
     )
     clarification = commands.add_parser(
         "clarify", help="Answer or skip pending questions."
@@ -54,6 +62,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     choices = approval.add_mutually_exclusive_group()
     choices.add_argument("--reject", action="store_true")
     choices.add_argument("--edit-file", type=Path)
+    choices.add_argument(
+        "--revise", help="Ask AI to revise the Brief using this feedback."
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -90,10 +101,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _request(client, args):
     if args.command == "run":
+        body = {"case_id": args.case, "focus": args.focus}
+        if args.image:
+            body["images"] = [_image(path) for path in args.image]
         return client.post(
             "/runs",
             headers={"Idempotency-Key": args.key or str(uuid4())},
-            json={"case_id": args.case, "focus": args.focus},
+            json=body,
         )
     path = f"/runs/{args.run_id}"
     if args.command == "show":
@@ -102,6 +116,8 @@ def _request(client, args):
         return client.get(f"{path}/report")
     if args.command == "cancel":
         return client.post(f"{path}/cancel")
+    if args.command == "retry":
+        return client.post(f"{path}/retry", headers={"Idempotency-Key": args.key})
     if args.command == "clarify":
         answers = {}
         for item in args.answer:
@@ -119,7 +135,29 @@ def _request(client, args):
         body.update(
             decision="edit", brief_md=args.edit_file.read_text(encoding="utf-8")
         )
+    elif args.revise is not None:
+        body.update(decision="revise", feedback=args.revise)
     return client.post(f"{path}/approval", json=body)
+
+
+def _image(path: Path) -> dict:
+    media_type = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }.get(path.suffix.lower())
+    if media_type is None:
+        raise ConfigurationError("Image files must be PNG, JPEG or WebP.")
+    with path.open("rb") as stream:
+        content = stream.read(MAX_IMAGE_BYTES + 1)
+    if len(content) > MAX_IMAGE_BYTES:
+        raise ConfigurationError("An image exceeds the per-file byte limit.")
+    return {
+        "name": path.name,
+        "media_type": media_type,
+        "data": b64encode(content).decode("ascii"),
+    }
 
 
 if __name__ == "__main__":

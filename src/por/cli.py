@@ -1,62 +1,125 @@
-"""Debug the same research entry point from the command line."""
+"""Debug and evaluation commands for the same FastAPI Run contract."""
 
 import argparse
-import asyncio
+import json
+import os
 import sys
 from collections.abc import Sequence
-from uuid import UUID
+from pathlib import Path
+from uuid import UUID, uuid4
 
-from pydantic import ValidationError
+import httpx
 
-from por.config import ConfigurationError, Settings
-from por.runtime import ResearchFailed, ResearchRequest, load_run, run_research
+from por.config import ConfigurationError
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="por", description="Replay a public-opinion research case."
+        prog="por", description="Submit and inspect durable research Runs."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser(
-        "run", help="Run a research case and print its Markdown report."
+    worker = commands.add_parser("worker", help="Run the DBOS queue worker.")
+    worker.add_argument(
+        "--executor-id", default=os.environ.get("POR_EXECUTOR_ID", "por-local")
     )
-    run.add_argument("--case", default="xibei-2025-09", choices=["xibei-2025-09"])
-    run.add_argument(
-        "--focus", help="An optional research emphasis within the case scope."
+    submit = commands.add_parser("run", help="Submit a research Run.")
+    submit.add_argument("--case", default="xibei-2025-09", choices=["xibei-2025-09"])
+    submit.add_argument("--focus")
+    submit.add_argument(
+        "--key", help="Reuse this key when retrying the same submission."
     )
-    show = commands.add_parser("show", help="Print a saved Run record as JSON.")
-    show.add_argument("run_id", type=UUID)
+    commands.add_parser("show", help="Read a Run snapshot.").add_argument(
+        "run_id", type=UUID
+    )
+    commands.add_parser("report", help="Print the committed Markdown.").add_argument(
+        "run_id", type=UUID
+    )
+    commands.add_parser("cancel", help="Request cancellation.").add_argument(
+        "run_id", type=UUID
+    )
+    clarification = commands.add_parser(
+        "clarify", help="Answer or skip pending questions."
+    )
+    clarification.add_argument("run_id", type=UUID)
+    clarification.add_argument("version", type=int)
+    clarification.add_argument(
+        "--answer", action="append", default=[], metavar="ID=ANSWER"
+    )
+    clarification.add_argument("--skip", action="store_true")
+    approval = commands.add_parser(
+        "approve", help="Approve, reject, or edit the current Brief."
+    )
+    approval.add_argument("run_id", type=UUID)
+    approval.add_argument("version", type=int)
+    choices = approval.add_mutually_exclusive_group()
+    choices.add_argument("--reject", action="store_true")
+    choices.add_argument("--edit-file", type=Path)
     args = parser.parse_args(argv)
 
     try:
-        settings = Settings.from_env()
-        if args.command == "show":
-            print(load_run(args.run_id, settings).model_dump_json(indent=2))
-        else:
-            request = ResearchRequest(case_id=args.case, focus=args.focus)
-            record = asyncio.run(run_research(request, settings))
+        if args.command == "worker":
+            from por.workflow import run_worker
+
+            run_worker(args.executor_id)
+            return 0
+
+        token = os.environ.get("POR_API_TOKEN", "").strip()
+        if not token:
+            raise ConfigurationError("Set POR_API_TOKEN to the owner's bearer token.")
+        with httpx.Client(
+            base_url=os.environ.get("POR_API_URL", "http://127.0.0.1:8000"),
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=15,
+        ) as client:
+            response = _request(client, args)
+        if not response.is_success:
             print(
-                f"Run {record.id} · {settings.run_dir / f'{record.id}.json'}",
+                f"Run API returned HTTP {response.status_code}: {response.text}",
                 file=sys.stderr,
             )
-            if record.report is not None:
-                print(record.report.markdown, end="")
-    except ResearchFailed as exc:
-        record = exc.record
-        failure = (
-            record.error.model_dump_json()
-            if record.error is not None
-            else "unknown error"
-        )
-        print(
-            f"{exc} {failure} · {settings.run_dir / f'{record.id}.json'}",
-            file=sys.stderr,
-        )
-        return 1
-    except (ConfigurationError, FileNotFoundError, ValidationError) as exc:
+            return 1
+        if args.command == "report":
+            print(response.text, end="")
+        else:
+            print(json.dumps(response.json(), ensure_ascii=False, indent=2))
+    except (ConfigurationError, OSError, httpx.HTTPError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     return 0
+
+
+def _request(client, args):
+    if args.command == "run":
+        return client.post(
+            "/runs",
+            headers={"Idempotency-Key": args.key or str(uuid4())},
+            json={"case_id": args.case, "focus": args.focus},
+        )
+    path = f"/runs/{args.run_id}"
+    if args.command == "show":
+        return client.get(path)
+    if args.command == "report":
+        return client.get(f"{path}/report")
+    if args.command == "cancel":
+        return client.post(f"{path}/cancel")
+    if args.command == "clarify":
+        answers = {}
+        for item in args.answer:
+            key, separator, value = item.partition("=")
+            if not separator or not key or key in answers:
+                raise ConfigurationError("Use --answer ID=ANSWER once per question.")
+            answers[key] = value
+        return client.post(
+            f"{path}/clarification",
+            json={"version": args.version, "answers": answers, "skip": args.skip},
+        )
+    decision = "reject" if args.reject else "approve"
+    body = {"version": args.version, "decision": decision}
+    if args.edit_file:
+        body.update(
+            decision="edit", brief_md=args.edit_file.read_text(encoding="utf-8")
+        )
+    return client.post(f"{path}/approval", json=body)
 
 
 if __name__ == "__main__":

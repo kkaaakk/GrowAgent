@@ -5,10 +5,15 @@ description = "A replayable enterprise public-opinion research service"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "dbos==3.3.0",
+    "dbos-openai-agents==0.3.0",
     "fastapi==0.138.0",
+    "httpx==0.28.1",
     "openai==3.31.0",
     "openai-agents==0.24.0",
+    "psycopg[binary]==3.3.6",
     "pydantic==2.14.1",
+    "sqlalchemy>=2,<3",
     "uvicorn==0.34.3",
 ]
 
@@ -16,7 +21,7 @@ dependencies = [
 por = "por.cli:main"
 
 [dependency-groups]
-dev = ["httpx==0.28.1", "pytest>=8,<9", "ruff>=0.11,<1"]
+dev = ["pytest>=8,<9", "ruff>=0.11,<1"]
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]

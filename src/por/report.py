@@ -7,9 +7,9 @@ from pydantic import BaseModel
 
 from por.config import Settings
 from por.data_platform.evidence import EvidenceRecord
-from por.models import THINKING_DISABLED, UsageLog
+from por.models import THINKING_DISABLED, ModelMeter
 
-_CITATION = re.compile(r"\[((?:WEB|KB)-[^\]\r\n]+)\]", re.IGNORECASE)
+_CITATION = re.compile(r"[\[［【]((?:WEB|KB)-[^\]］】\r\n]+)[\]］】]", re.IGNORECASE)
 _CITATION_DELIMITER = re.compile(r"[、,，;；/\s]+")
 _EVIDENCE_INDEX = re.compile(
     r"^ {0,3}#{1,6}[ \t]+证据索引[ \t]*#*[ \t]*$", re.MULTILINE
@@ -19,7 +19,7 @@ _REPORT_INSTRUCTIONS = """撰写一份中文企业舆情研究报告，输出完
 以提供的证据为事实依据。把当事方主张、媒体评价、公开承诺与分析判断分别归属。
 在简要结论、时间线及风险判断等正文的关键陈述后使用证据 ID，例如 [WEB-01]。
 多个来源分别使用方括号，例如 [WEB-01]、[WEB-04]。
-明确标注“合成企业内部资料”，只将 KB 记录用于流程推演和建议。
+在正文引用至少一条 WEB 记录。行动建议中加入“合成企业内部资料推演”小节，使用至少一条 KB 记录并在建议末尾写明对应 ID（例如 [KB-01]）。KB 资料仅用于推演。
 以历史样本的时间窗为基准表述，缺口写为“本样本未覆盖”，用证据缺口一节结束正文。
 应用会根据正文引用生成证据索引。
 """
@@ -72,27 +72,26 @@ async def generate_report(
     question: str,
     conclusion: str,
     evidence: list[EvidenceRecord],
-    usage: UsageLog,
+    meter: ModelMeter,
 ) -> ReportArtifact:
     evidence_text = "\n".join(
         record.model_dump_json(exclude_none=True) for record in evidence
     )
-    usage.start_call()
-    response = await client.chat.completions.create(
-        model=settings.model,
-        messages=[
-            {"role": "system", "content": _REPORT_INSTRUCTIONS},
-            {
-                "role": "user",
-                "content": f"研究任务\n{question}\n\nManager 结论\n{conclusion}\n\n证据记录\n{evidence_text}",
-            },
-        ],
-        temperature=settings.temperature,
-        max_tokens=settings.report_output_tokens,
-        extra_body=THINKING_DISABLED,
-    )
-    usage.settle(
-        "report", response.usage.model_dump() if response.usage is not None else None
+    response = await meter.call(
+        "report",
+        lambda: client.chat.completions.create(
+            model=settings.model,
+            messages=[
+                {"role": "system", "content": _REPORT_INSTRUCTIONS},
+                {
+                    "role": "user",
+                    "content": f"研究任务\n{question}\n\nManager 结论\n{conclusion}\n\n证据记录\n{evidence_text}",
+                },
+            ],
+            temperature=settings.temperature,
+            max_tokens=settings.report_output_tokens,
+            extra_body=THINKING_DISABLED,
+        ),
     )
     if not response.choices:
         raise InvalidReport("The report model returned no choice.")

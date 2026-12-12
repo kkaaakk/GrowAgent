@@ -1,13 +1,17 @@
 """The Manager and the two source-specific research Agents."""
 
+import asyncio
 from dataclasses import replace
 
-from agents import Agent, ModelSettings, OpenAIChatCompletionsModel, RunConfig
+from agents import Agent, FunctionTool, ModelSettings, RunConfig
+from agents.tool_context import ToolContext
+from dbos import DBOS
 from openai import AsyncOpenAI
 
+from por import runs
 from por.config import Settings
-from por.data_platform.evidence import EvidenceStore
-from por.models import THINKING_DISABLED, UsageLog
+from por.data_platform.evidence import EvidenceStore, SourceKind
+from por.models import THINKING_DISABLED, MeteredChatModel, ModelMeter
 from por.tools import (
     needs_knowledge_evidence,
     needs_public_evidence,
@@ -27,9 +31,8 @@ KB 证据来自合成企业内部资料，只用于流程推演和建议。证�
 
 
 def build_manager(
-    client: AsyncOpenAI, settings: Settings, usage: UsageLog
+    client: AsyncOpenAI, settings: Settings, meter: ModelMeter
 ) -> Agent[EvidenceStore]:
-    model = OpenAIChatCompletionsModel(model=settings.model, openai_client=client)
     model_settings = ModelSettings(
         max_tokens=settings.agent_output_tokens,
         temperature=settings.temperature,
@@ -43,7 +46,7 @@ def build_manager(
             "收到工具结果后直接归纳。区分争议双方说法、媒体评价与监管表态，"
             "只使用取回的事件事实和原始陈述，逐项标注证据 ID 与证据缺口。"
         ),
-        model=model,
+        model=MeteredChatModel(client, settings.model, meter, "public_web"),
         model_settings=model_settings,
         tools=[search_public_evidence],
     )
@@ -54,7 +57,7 @@ def build_manager(
             "收到工具结果后归纳。把建议标为基于合成企业内部资料的推演，"
             "保留对应 [KB-xx] 引用并指出适用边界。"
         ),
-        model=model,
+        model=MeteredChatModel(client, settings.model, meter, "knowledge_base"),
         model_settings=model_settings,
         tools=[search_knowledge_evidence],
     )
@@ -64,7 +67,7 @@ def build_manager(
         tool_description="从回放的公开报道与监管发布核对事实、时间线和公开立场。",
         is_enabled=needs_public_evidence,
         max_turns=settings.specialist_max_turns,
-        hooks=usage,
+        hooks=meter,
         failure_error_function=None,
     )
     knowledge_tool = knowledge.as_tool(
@@ -72,17 +75,54 @@ def build_manager(
         tool_description="检索合成企业内部规程，提供沟通与风险处置的推演依据。",
         is_enabled=needs_knowledge_evidence,
         max_turns=settings.specialist_max_turns,
-        hooks=usage,
+        hooks=meter,
         failure_error_function=None,
     )
     # Use function declarations shared by the two standard Chat endpoints.
     return Agent[EvidenceStore](
         name="manager",
         instructions=MANAGER_INSTRUCTIONS,
-        model=model,
+        model=MeteredChatModel(client, settings.model, meter, "manager"),
         model_settings=model_settings,
         tools=[
-            replace(public_tool, strict_json_schema=False),
-            replace(knowledge_tool, strict_json_schema=False),
+            _durable_specialist(public_tool, "public_web", meter.run_id),
+            _durable_specialist(knowledge_tool, "synthetic_internal", meter.run_id),
         ],
     )
+
+
+def _durable_specialist(
+    tool: FunctionTool, kind: SourceKind, run_id: str
+) -> FunctionTool:
+    """Checkpoint one native Agent Tool call and restore its evidence on replay."""
+
+    async def invoke(context: ToolContext[EvidenceStore], arguments: str):
+        store = context.context
+
+        async def capture():
+            await asyncio.to_thread(runs.check_active, run_id)
+            output = await tool.on_invoke_tool(context, arguments)
+            return {
+                "call_id": context.tool_call_id,
+                "name": tool.name,
+                "output": output,
+                "evidence_ids": [
+                    record.id for record in store.snapshot() if record.kind == kind
+                ],
+            }
+
+        saved = await DBOS.run_step_async({"name": "por.specialist"}, capture)
+        if saved["call_id"] != context.tool_call_id or saved["name"] != tool.name:
+            raise ValueError(
+                "The replayed specialist result differs from the SDK tool call."
+            )
+        source = {item.id: item for item in store.case.evidence if item.kind == kind}
+        for ref in saved["evidence_ids"]:
+            if ref not in source:
+                raise ValueError(
+                    "The replayed reference is absent from the frozen source."
+                )
+            store.remember(source[ref])
+        return saved["output"]
+
+    return replace(tool, on_invoke_tool=invoke, strict_json_schema=False)

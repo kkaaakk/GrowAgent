@@ -1,13 +1,14 @@
-"""Provider connection and observed Usage shared by Agent runs and report calls."""
+"""Provider connection and physical model call admission and settlement."""
 
+import asyncio
 import os
-from typing import Any, Literal
+from collections.abc import Awaitable, Callable
+from typing import TypeVar
 
-from agents import Agent, ModelResponse, RunContextWrapper, RunHooks, TResponseInputItem
-from agents.exceptions import AgentsException
+from agents import ModelResponse, OpenAIChatCompletionsModel, RunHooks
 from openai import AsyncOpenAI
-from pydantic import BaseModel
 
+from por import runs
 from por.config import ConfigurationError, Settings
 from por.data_platform.evidence import EvidenceStore
 
@@ -16,6 +17,7 @@ _CONNECTIONS = {
     "volcengine": ("ARK_API_KEY", "https://ark.cn-beijing.volces.com/api/v3"),
 }
 THINKING_DISABLED = {"thinking": {"type": "disabled"}}
+T = TypeVar("T")
 
 
 def model_client(settings: Settings) -> AsyncOpenAI:
@@ -31,98 +33,79 @@ def model_client(settings: Settings) -> AsyncOpenAI:
     )
 
 
-class TokenLimitReached(AgentsException):
-    """The Run has reached its settled-token threshold."""
+class ModelMeter(RunHooks[EvidenceStore]):
+    """Meter provider calls inside their recovery boundary, including child Runner calls."""
 
+    def __init__(self, run_id: str, limit: int | None) -> None:
+        self.run_id = run_id
+        self.limit = limit
+        self._inflight: set[asyncio.Task] = set()
+        self._closing = False
 
-class UsageReceipt(BaseModel):
-    component: str
-    input_tokens: int | None
-    output_tokens: int | None
-    total_tokens: int | None
+    async def on_tool_start(self, context, agent, tool) -> None:
+        # Used by the specialist Runner inside its durable step.
+        await asyncio.to_thread(runs.check_active, self.run_id)
 
+    async def call(self, component: str, invoke: Callable[[], Awaitable[T]]) -> T:
+        if self._closing:
+            raise runs.RunCancelled("The invocation is closing.")
+        task = asyncio.create_task(self._call(component, invoke))
+        self._inflight.add(task)
+        try:
+            # A rejected sibling may unwind the SDK loop while this call is admitted.
+            return await asyncio.shield(task)
+        finally:
+            if task.done():
+                self._inflight.discard(task)
 
-class UsageSummary(BaseModel):
-    calls_started: int
-    calls_returned: int
-    complete: bool
-    input_tokens: int | None
-    output_tokens: int | None
-    total_tokens: int | None
-    receipts: list[UsageReceipt]
-
-
-class UsageLog(RunHooks[EvidenceStore]):
-    """Apply the threshold to settled usage and retain one receipt per model response."""
-
-    def __init__(self, token_limit: int | None) -> None:
-        self._limit = token_limit
-        self._started = 0
-        self._receipts: list[UsageReceipt] = []
-
-    def start_call(self) -> None:
-        if (
-            self._limit is not None
-            and (self._sum_reported("total_tokens") or 0) >= self._limit
-        ):
-            raise TokenLimitReached("Settled tokens reached the configured threshold.")
-        self._started += 1
-
-    def settle(self, component: str, raw_usage: dict[str, Any] | None) -> None:
-        raw = raw_usage or {}
-        self._receipts.append(
-            UsageReceipt(
-                component=component,
-                input_tokens=_token_count(raw.get("prompt_tokens")),
-                output_tokens=_token_count(raw.get("completion_tokens")),
-                total_tokens=_token_count(raw.get("total_tokens")),
+    async def _call(self, component: str, invoke: Callable[[], Awaitable[T]]) -> T:
+        call_id = await asyncio.to_thread(
+            runs.admit_model, self.run_id, component, self.limit
+        )
+        try:
+            result = await invoke()
+        except BaseException:
+            await asyncio.to_thread(
+                runs.settle_model, self.run_id, call_id, "unconfirmed", None
             )
+            raise
+
+        if isinstance(result, ModelResponse):
+            raw = result.raw_usage or {}
+        else:
+            raw = result.usage.model_dump() if result.usage is not None else {}
+        usage = {
+            field: _token_count(raw.get(source))
+            for field, source in (
+                ("input_tokens", "prompt_tokens"),
+                ("output_tokens", "completion_tokens"),
+                ("total_tokens", "total_tokens"),
+            )
+        }
+        await asyncio.to_thread(
+            runs.settle_model, self.run_id, call_id, "returned", usage
         )
+        return result
 
-    async def on_llm_start(
-        self,
-        context: RunContextWrapper[EvidenceStore],
-        agent: Agent[EvidenceStore],
-        system_prompt: str | None,
-        input_items: list[TResponseInputItem],
-    ) -> None:
-        self.start_call()
-
-    async def on_llm_end(
-        self,
-        context: RunContextWrapper[EvidenceStore],
-        agent: Agent[EvidenceStore],
-        response: ModelResponse,
-    ) -> None:
-        self.settle(agent.name, response.raw_usage)
-
-    def summary(self) -> UsageSummary:
-        return UsageSummary(
-            calls_started=self._started,
-            calls_returned=len(self._receipts),
-            complete=self._started == len(self._receipts)
-            and all(
-                None
-                not in (
-                    receipt.input_tokens,
-                    receipt.output_tokens,
-                    receipt.total_tokens,
-                )
-                for receipt in self._receipts
-            ),
-            input_tokens=self._sum_reported("input_tokens"),
-            output_tokens=self._sum_reported("output_tokens"),
-            total_tokens=self._sum_reported("total_tokens"),
-            receipts=self._receipts.copy(),
-        )
-
-    def _sum_reported(
-        self, field: Literal["input_tokens", "output_tokens", "total_tokens"]
-    ) -> int | None:
-        values = [getattr(receipt, field) for receipt in self._receipts]
-        reported = [value for value in values if value is not None]
-        return sum(reported) if reported else None
+    async def drain(self) -> None:
+        self._closing = True
+        if self._inflight:
+            await asyncio.gather(*self._inflight, return_exceptions=True)
+            self._inflight.clear()
 
 
-def _token_count(value: Any) -> int | None:
+class MeteredChatModel(OpenAIChatCompletionsModel):
+    def __init__(
+        self, client: AsyncOpenAI, model: str, meter: ModelMeter, component: str
+    ):
+        super().__init__(model=model, openai_client=client)
+        self._meter = meter
+        self._component = component
+
+    async def get_response(self, *args, **kwargs) -> ModelResponse:
+        invoke = super().get_response
+        return await self._meter.call(self._component, lambda: invoke(*args, **kwargs))
+
+
+def _token_count(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None

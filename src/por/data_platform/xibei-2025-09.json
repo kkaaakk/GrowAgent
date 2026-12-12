@@ -1,0 +1,76 @@
+{
+  "id": "xibei-2025-09",
+  "version": "xibei-2025-09.v1",
+  "title": "西贝预制菜舆情事件",
+  "start": "2025-09-10",
+  "end": "2025-09-30",
+  "question": "从企业舆情研究视角梳理关键时间点、预制菜定义与知情权争议、利益相关方立场、舆情风险和可执行的沟通建议。区分各方公开主张、媒体评价、分析判断，以及仅用于推演的合成企业资料。",
+  "evidence": [
+    {
+      "id": "WEB-01",
+      "kind": "public_web",
+      "title": "时代周报经新浪财经转载的事件时间线",
+      "text": "报道回顾了 9 月 10 日罗永浩在微博质疑西贝使用预制菜、同时质疑价格并呼吁餐饮明示，以及 9 月 11 日西贝创始人公开否认涉事餐食属于预制菜。双方说法是当事方主张。",
+      "locator": "原 POR 西贝案例 REF-01-A、REF-01-C",
+      "url": "https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml",
+      "published_on": "2025-09-14",
+      "topics": ["timeline", "disclosure"]
+    },
+    {
+      "id": "WEB-02",
+      "kind": "public_web",
+      "title": "澎湃新闻报道西贝公开菜品制作流程",
+      "text": "9 月 12 日，西贝公布争议涉及的 13 道菜的作业指导书，说明其在门店端的制作方式，并公开回应相关指责。该记录描述企业公开沟通动作。",
+      "locator": "原 POR 西贝案例 REF-01-E，9 月 12 日公开信，同日报道",
+      "url": "https://www.thepaper.cn/newsDetail_forward_31601233",
+      "published_on": "2025-09-12",
+      "topics": ["timeline", "disclosure", "response"]
+    },
+    {
+      "id": "WEB-03",
+      "kind": "public_web",
+      "title": "财联社报道西贝致歉及九项调整承诺",
+      "text": "9 月 15 日，西贝就部分生产工艺与顾客预期的差异致歉，并公布拟于 10 月 1 日前陆续完成的九项调整，包括烤羊肉串改由门店现切、现串和现烤。该记录覆盖承诺，落实结果需另行查证。",
+      "locator": "原 POR 西贝案例 REF-02-A、REF-02-B",
+      "url": "https://www.cls.cn/detail/2145038",
+      "published_on": "2025-09-15",
+      "topics": ["timeline", "response"]
+    },
+    {
+      "id": "WEB-04",
+      "kind": "public_web",
+      "title": "市场监管总局关于推动预制菜标准制定和餐饮明示的发布",
+      "text": "9 月 21 日的发布说明，有关部门正在加快制定预制菜国家标准，并推动餐饮环节明示，以维护消费者知情权和选择权。该发布反映当时的工作进展。",
+      "locator": "原 POR 西贝案例 REF-03-A，补用同日市场监管总局发布页",
+      "url": "https://www.samr.gov.cn/xw/zj/art/2025/art_ff1607d98fc94e6a8e2e9d36c543ae23.html",
+      "published_on": "2025-09-21",
+      "topics": ["timeline", "disclosure", "risk"]
+    },
+    {
+      "id": "WEB-05",
+      "kind": "public_web",
+      "title": "21 世纪经济报道对西贝回应策略的评价",
+      "text": "报道认为，早期公开反击及随后沟通中的措辞问题加剧了企业与部分消费者的对立。该判断来自媒体评价，可作为沟通风险的分析材料。",
+      "locator": "原 POR 西贝案例 REF-04-B、REF-04-C",
+      "url": "https://m.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html",
+      "published_on": "2025-09-21",
+      "topics": ["response", "risk"]
+    },
+    {
+      "id": "KB-01",
+      "kind": "synthetic_internal",
+      "title": "合成企业内部资料 · 突发事件响应手册",
+      "text": "虚构连锁餐饮企业的演练手册。争议集中指向菜单标识、价格和加工方式时，由运营、客服及品控共同确认可公开事实，指定发言人，并为缺失事实标注待核实及下一次更新节点。",
+      "locator": "阶段 01 合成样本 · 响应手册 §1",
+      "topics": ["response", "risk"]
+    },
+    {
+      "id": "KB-02",
+      "kind": "synthetic_internal",
+      "title": "合成企业内部资料 · 菜品披露核验清单",
+      "text": "虚构核验模板按菜品记录供应环节、门店加工步骤、顾客可见的标识和最近一次核验时间。渠道说法不一致时先澄清口径，再形成可对外发布的说明。",
+      "locator": "阶段 01 合成样本 · 菜品披露清单 §2",
+      "topics": ["disclosure", "response"]
+    }
+  ]
+}

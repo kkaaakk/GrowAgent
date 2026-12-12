@@ -14,7 +14,7 @@ from por import runs
 from por.config import ConfigurationError
 from por.data_platform import evidence
 from por.data_platform.evidence import EvidenceTopic, SourceKind
-from por.harness import READS_PER_INVOCATION, Invocation, tool_call
+from por.harness import Invocation, tool_call
 
 EvidenceId = Annotated[str, Field(pattern=evidence.REFERENCE_PATTERN)]
 ResultId = Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
@@ -22,21 +22,15 @@ Offset = Annotated[int, Field(ge=0)]
 PageLimit = Annotated[int, Field(ge=64, le=2400)]
 
 
-def needs_replay(context: RunContextWrapper[Invocation], agent: object) -> bool:
-    return not context.context.replay_loaded
-
-
 def can_read_evidence(context: RunContextWrapper[Invocation], agent: object) -> bool:
     invocation = context.context
-    return invocation.reads < READS_PER_INVOCATION and bool(
-        invocation.memory.evidence_ids - invocation.inline_evidence
-    )
+    return bool(invocation.memory.evidence_ids - invocation.inline_refs)
 
 
 def can_read_research(context: RunContextWrapper[Invocation], agent: object) -> bool:
     invocation = context.context
-    return invocation.reads < READS_PER_INVOCATION and bool(
-        invocation.memory.specialists.keys() - invocation.inline_research
+    return invocation.role == "manager" and bool(
+        invocation.memory.specialists.keys() - invocation.inline_refs
     )
 
 
@@ -50,12 +44,10 @@ async def _retrieve(
             for item in invocation.memory.case.evidence
             if item.kind == kind and (topic == "all" or topic in item.topics)
         ]
-        output = await invocation.collect(records)
-        invocation.replay_loaded = bool(records)
-        return output
+        return await invocation.collect(records)
 
 
-@function_tool(strict_mode=False, failure_error_function=None, is_enabled=needs_replay)
+@function_tool(strict_mode=False, failure_error_function=None)
 async def search_public_evidence(
     context: ToolContext[Invocation], topic: EvidenceTopic = "all"
 ) -> str:
@@ -63,7 +55,7 @@ async def search_public_evidence(
     return await _retrieve(context, "public_web", topic)
 
 
-@function_tool(strict_mode=False, failure_error_function=None, is_enabled=needs_replay)
+@function_tool(strict_mode=False, failure_error_function=None)
 async def search_knowledge_evidence(
     context: ToolContext[Invocation], topic: EvidenceTopic = "all"
 ) -> str:
@@ -80,18 +72,17 @@ async def read_evidence(
     offset: Offset = 0,
     limit: PageLimit = 1200,
 ) -> str:
-    """按字符偏移回查当前 Run 已授权的证据原文。用 next_offset 继续翻页。"""
+    """仅在已有证据不足以核对关键事实时，按字符偏移回查原文。next_offset 为 null 表示页已到末尾。"""
     invocation = context.context
     if ref not in invocation.memory.evidence_ids:
         return '{"error":"Evidence unavailable in this Run."}'
-    if invocation.reads >= READS_PER_INVOCATION:
-        return '{"error":"Page reading limit reached. Finish with available evidence."}'
-    invocation.reads += 1
+    if ref in invocation.inline_refs:
+        return json.dumps({"id": ref, "status": "already_inline"})
     (record,) = await asyncio.to_thread(invocation.memory.records, [ref])
     invocation.grant([ref])
-    return json.dumps(
-        {"id": ref, **evidence.page(record.text, offset, limit)}, ensure_ascii=False
-    )
+    page = evidence.page(record.text, offset, limit)
+    invocation.show_page(ref, page)
+    return json.dumps({"id": ref, **page}, ensure_ascii=False)
 
 
 @function_tool(
@@ -103,19 +94,17 @@ async def read_research(
     offset: Offset = 0,
     limit: PageLimit = 1600,
 ) -> str:
-    """按字符偏移读取已提交的专业研究成果。"""
+    """仅在已有专业成果不足以核对关键判断时，按字符偏移回查相关部分。"""
     invocation = context.context
     memory = invocation.memory
     if invocation.role != "manager" or ref not in memory.specialists:
         return '{"error":"Research result unavailable in this invocation."}'
-    if invocation.reads >= READS_PER_INVOCATION:
-        return '{"error":"Page reading limit reached. Finish with available research."}'
-    invocation.reads += 1
+    if ref in invocation.inline_refs:
+        return json.dumps({"research_id": ref, "status": "already_inline"})
     row = await asyncio.to_thread(runs.agent_result, memory.run_id, ref)
-    return json.dumps(
-        {"research_id": ref, **evidence.page(row["result"], offset, limit)},
-        ensure_ascii=False,
-    )
+    page = evidence.page(row["result"], offset, limit)
+    invocation.show_page(ref, page)
+    return json.dumps({"research_id": ref, **page}, ensure_ascii=False)
 
 
 @function_tool(strict_mode=False, failure_error_function=None)

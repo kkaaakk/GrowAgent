@@ -7,7 +7,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from por.config import Settings
-from por.data_platform.evidence import EvidenceRecord, preview
+from por.data_platform.evidence import EvidenceRecord
 from por.models import THINKING_DISABLED, ModelMeter
 
 _CITATION = re.compile(
@@ -80,9 +80,9 @@ async def generate_report(
     specialists: list[dict],
     meter: ModelMeter,
 ) -> ReportArtifact:
-    limit = settings.evidence_preview_chars if settings.l1_enabled else None
     evidence_text = json.dumps(
-        [preview(record, limit) for record in evidence], ensure_ascii=False
+        [record.model_dump(mode="json", exclude_none=True) for record in evidence],
+        ensure_ascii=False,
     )
     results = json.dumps(specialists, ensure_ascii=False)
     response = await meter.call(

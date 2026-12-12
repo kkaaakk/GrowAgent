@@ -26,7 +26,8 @@ from por.tools import (
 
 MANAGER_INSTRUCTIONS = """你负责企业突发舆情研究。按用户给出的事件和时间窗确定派工范围。
 分别委托 research_public_web 调查公开事件、research_knowledge_base 查找合成规程。
-独立取证任务可以一并派发。完成两类派工后综合，按需用 read_research 回查专业成果。
+独立任务可以一并派发。遇到影响结论的证据缺口，可以再次委派同一专业 Agent，并说明需要补查的问题。
+已有材料足够时直接综合。专业成果仅在预览不足以核对关键判断时按页回查。
 输出中文综合结论，覆盖时间线、争议、立场、风险和行动建议。
 关键事实使用准确的证据 ID，如 [WEB-01]。区分公开主张、媒体评价与研判。
 KB 证据来自合成企业内部资料，只用于流程推演和建议。证据不足时明确记录缺口。
@@ -52,9 +53,10 @@ def build_manager(
     web = Agent[Invocation](
         name="public_web",
         instructions=(
-            "你负责网络检索。先以 topic=all 调用一次 search_public_evidence 获取固定公开来源。"
-            "已启用的外部工具可用于相关缺口。按返回的 ID 核对事实，区分当事方主张、媒体评价和监管进展。"
-            "按需回查原文，取证结束后归纳并标注证据 ID 和缺口。"
+            "你负责网络检索。围绕当前派工选取相关公开材料，已启用的外部工具可用于补查。"
+            "固定样本的相同查询会返回同一批材料。已有资料覆盖任务时直接归纳，标注证据 ID 和缺口。"
+            "只有预览不足以核对关键事实时才按页回查，next_offset 为 null 表示已到该条原文末尾。"
+            "区分当事方主张、媒体评价和监管进展。"
         ),
         model=MeteredChatModel(client, settings.model, meter, "public_web"),
         model_settings=model_settings,
@@ -63,7 +65,8 @@ def build_manager(
     knowledge = Agent[Invocation](
         name="knowledge_base",
         instructions=(
-            "你负责知识库检索。先以 topic=all 调用一次 search_knowledge_evidence 获取合成企业规程。"
+            "你负责知识库检索。围绕当前派工查找相关合成企业规程。"
+            "固定样本的相同查询会返回同一批材料。相关材料足以回答时直接归纳，按需回查缺失片段。"
             "把建议标为基于合成企业内部资料的推演，保留对应 [KB-xx] 引用并指出适用边界。"
         ),
         model=MeteredChatModel(client, settings.model, meter, "knowledge_base"),
@@ -99,9 +102,6 @@ def _specialist(
             tool_name=name,
             tool_description=description,
             max_turns=settings.specialist_max_turns,
-            is_enabled=lambda context, _: (
-                agent.name not in context.context.memory.specialists.values()
-            ),
             hooks=HOOKS,
             failure_error_function=None,
         )
@@ -160,13 +160,13 @@ def _specialist(
             if settings.l1_enabled
             else len(row["result"])
         )
-        if len(row["result"]) <= limit:
-            parent.inline_research.add(row["id"])
+        preview = page(row["result"], 0, limit)
+        parent.show_page(row["id"], preview)
         return json.dumps(
             {
                 "research_id": row["id"],
                 "evidence_ids": row["evidence_ids"],
-                **page(row["result"], 0, limit),
+                **preview,
             },
             ensure_ascii=False,
         )

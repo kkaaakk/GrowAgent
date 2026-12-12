@@ -3,7 +3,6 @@
 import asyncio
 import os
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from typing import TypeVar
 
 from agents import ModelResponse, OpenAIChatCompletionsModel
@@ -106,16 +105,6 @@ class MeteredChatModel(OpenAIChatCompletionsModel):
 
     async def get_response(self, *args, **kwargs) -> ModelResponse:
         invoke = super().get_response
-        context = current_invocation.get()
-        tools = kwargs.get("tools", ())
-        handoffs = kwargs.get("handoffs", ())
-        concluding = context is not None and context.concluding
-        if "model_settings" in kwargs and not handoffs and (not tools or concluding):
-            if concluding:
-                kwargs["tools"] = []
-            kwargs["model_settings"] = replace(
-                kwargs["model_settings"], tool_choice="none"
-            )
         return await self._meter.call(self._component, lambda: invoke(*args, **kwargs))
 
 

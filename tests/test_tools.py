@@ -12,6 +12,7 @@ from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 
 from por import plugins, tools
 from por.config import ConfigurationError, Settings
+from por.data_platform import evidence
 from por.data_platform.evidence import load_case
 from por.harness import Invocation, RunMemory
 
@@ -50,6 +51,68 @@ def test_tool_settings_are_opt_in_and_validated(monkeypatch):
         monkeypatch.setenv("POR_MCP_PLUGINS", value)
         with pytest.raises(ConfigurationError):
             Settings.from_env()
+
+
+def test_short_results_already_inline_need_no_reads(monkeypatch):
+    invocation = memory(Settings(provider="deepseek", model="fixture"), "manager")
+    record = invocation.memory.case.evidence[0]
+    research_id = str(uuid4())
+    monkeypatch.setattr(RunMemory, "save", lambda _memory, _records: None)
+
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("A fully inline result needs no storage read.")
+
+    monkeypatch.setattr(RunMemory, "records", unexpected_read)
+    monkeypatch.setattr(tools.runs, "agent_result", unexpected_read)
+
+    async def run():
+        (preview,) = json.loads(await invocation.collect([record]))
+        assert preview["text"] == record.text and preview["next_offset"] is None
+        invocation.memory.specialists[research_id] = "public_web"
+        invocation.show_page(research_id, evidence.page("短专业成果", 0, 900))
+        for tool, ref, key in (
+            (tools.read_evidence, record.id, "id"),
+            (tools.read_research, research_id, "research_id"),
+        ):
+            wrapped = context(tool.name, invocation)
+            assert not tool.is_enabled(wrapped, None)
+            result = await tool.on_invoke_tool(wrapped, json.dumps({"ref": ref}))
+            assert json.loads(result) == {key: ref, "status": "already_inline"}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("research", [False, True])
+def test_page_coverage_merges_gaps_and_accepts_more_than_three_reads(
+    monkeypatch, research
+):
+    invocation = memory(Settings(provider="deepseek", model="fixture"), "manager")
+    source = invocation.memory.case.evidence[0].model_copy(update={"text": "证" * 450})
+    if research:
+        tool, ref = tools.read_research, str(uuid4())
+        invocation.memory.specialists[ref] = "public_web"
+        monkeypatch.setattr(
+            tools.runs, "agent_result", lambda *_: {"result": source.text}
+        )
+    else:
+        tool, ref = tools.read_evidence, source.id
+        invocation.grant([ref])
+        monkeypatch.setattr(RunMemory, "records", lambda *_: [source])
+
+    async def run():
+        invocation.show_page(ref, evidence.page(source.text, 0, 80))
+        wrapped = context(tool.name, invocation)
+        for offset in (390, 80, 144, 208, 272, 336):
+            assert tool.is_enabled(wrapped, None)
+            arguments = json.dumps({"ref": ref, "offset": offset, "limit": 64})
+            page = json.loads(await tool.on_invoke_tool(wrapped, arguments))
+            assert page["text"] == source.text[offset : offset + 64]
+            if offset == 390:
+                assert page["next_offset"] is None and ref not in invocation.inline_refs
+        assert ref in invocation.inline_refs
+        assert not tool.is_enabled(wrapped, None)
+
+    asyncio.run(run())
 
 
 def test_mcp_native_tools_preserve_allowlist_and_canonical_result(monkeypatch):

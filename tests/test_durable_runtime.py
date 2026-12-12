@@ -19,7 +19,6 @@ from sqlalchemy.engine import make_url
 
 from por import runs
 from por.api import app
-from por.harness import RESULTS_HEADER
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("POR_TEST_DATABASE_URL"),
@@ -62,6 +61,7 @@ class ReplayProvider:
         self.gate = None
         self.long = False
         self.pages = []
+        self.report_inputs = []
         self.omit_usage = None
         self.truncate_report = False
 
@@ -72,10 +72,7 @@ class ReplayProvider:
     def reply(self, payload):
         system = payload["messages"][0]["content"]
         names = {tool["function"]["name"] for tool in payload.get("tools", [])}
-        has_tool = bool(
-            any(message["role"] == "tool" for message in payload["messages"])
-            or settled_outputs(payload)
-        )
+        has_tool = any(message["role"] == "tool" for message in payload["messages"])
         content = None
         functions = []
         if "你负责规划企业舆情研究" in system:
@@ -105,7 +102,8 @@ class ReplayProvider:
             if self.long:
                 component, content, functions = self.long_manager(payload, names)
             elif has_tool:
-                assert names <= {"read_evidence", "read_research"}
+                assert {"research_public_web", "research_knowledge_base"} <= names
+                assert "read_research" not in names
                 content = "公开材料 [WEB-01]，合成响应依据 [KB-01]。"
             else:
                 assert names == {"research_public_web", "research_knowledge_base"}
@@ -118,7 +116,7 @@ class ReplayProvider:
             if self.long:
                 component, content, functions = self.long_public(payload, names)
             elif has_tool:
-                assert names <= {"read_evidence"}
+                assert "search_public_evidence" in names
                 content = "公开材料记载了争议起点。[WEB-01]"
             else:
                 assert "search_public_evidence" in names and names <= {
@@ -129,7 +127,7 @@ class ReplayProvider:
         elif "你负责知识库检索" in system:
             component = "knowledge_final" if has_tool else "knowledge_lookup"
             if has_tool:
-                assert names <= {"read_evidence"}
+                assert "search_knowledge_evidence" in names
                 if self.long:
                     self.pages.append(tool_outputs(payload, "read_evidence")[0])
                 content = "合成企业内部资料供演练。[KB-01]"
@@ -152,9 +150,12 @@ class ReplayProvider:
             assert not names and "证据记录" in payload["messages"][-1]["content"]
             if self.long:
                 request = payload["messages"][-1]["content"]
-                assert (
-                    "FULL-SPECIALIST-TAIL" in request
-                    and "PAGE-TAIL-VERIFIED" not in request
+                findings, raw_evidence = request.rsplit("\n证据记录\n", 1)
+                self.report_inputs.append(
+                    (
+                        json.loads(raw_evidence),
+                        json.loads(findings.rsplit("\n专业成果\n", 1)[1]),
+                    )
                 )
             content = (
                 "# 西贝舆情报告\n公开争议见 [WEB-01]。合成企业内部资料见 [KB-01]。"
@@ -208,6 +209,8 @@ class ReplayProvider:
     def long_manager(self, payload, names):
         public = tool_outputs(payload, "research_public_web")
         knowledge = tool_outputs(payload, "research_knowledge_base")
+        assert {"research_public_web", "research_knowledge_base"} <= names
+        assert payload.get("tool_choice") != "none"
         if not public:
             assert names == {"research_public_web", "research_knowledge_base"}
             return (
@@ -216,10 +219,6 @@ class ReplayProvider:
                 [("research_public_web", {"input": "核对长公开证据"})],
             )
         if not knowledge:
-            assert (
-                "research_public_web" not in names
-                and "research_knowledge_base" in names
-            )
             assert public[0]["next_offset"] == 400
             assert "FULL-SPECIALIST-TAIL" not in public[0]["text"]
             return (
@@ -229,7 +228,7 @@ class ReplayProvider:
             )
         memory = tool_outputs(payload, "read_research")
         if not memory:
-            assert "read_research" in names and "research_knowledge_base" not in names
+            assert "read_research" in names
             return (
                 "manager_memory",
                 None,
@@ -245,10 +244,28 @@ class ReplayProvider:
                 ],
             )
         assert "FULL-SPECIALIST-TAIL" in memory[0]["text"]
+        if len(public) == 1:
+            return (
+                "manager_followup",
+                None,
+                [("research_public_web", {"input": "复核日期缺口，查看 WEB-04。"})],
+            )
+        assert public[1]["research_id"] != public[0]["research_id"]
         return "manager_final", "公开事实 [WEB-01] 和合成规程 [KB-01]。", []
 
     def long_public(self, payload, names):
         lookups = tool_outputs(payload, "search_public_evidence")
+        if "复核日期缺口" in json.dumps(payload["messages"], ensure_ascii=False):
+            assert "PUBLIC-PRIVATE-SESSION" not in json.dumps(payload["messages"])
+            if not lookups:
+                assert "search_public_evidence" in names
+                return (
+                    "followup_lookup",
+                    None,
+                    [("search_public_evidence", {"topic": "timeline"})],
+                )
+            assert any(record["id"] == "WEB-04" for record in lookups[0])
+            return "followup_final", "复核时间线，监管部门进展参见 [WEB-04]。", []
         if not lookups:
             assert "search_public_evidence" in names
             return "public_lookup", None, [("search_public_evidence", {"topic": "all"})]
@@ -290,9 +307,6 @@ class ReplayProvider:
 
 
 def tool_outputs(payload, name):
-    settled = settled_outputs(payload)
-    if settled:
-        return [json.loads(item["output"]) for item in settled if item["tool"] == name]
     identifiers = {
         call["id"]
         for message in payload["messages"]
@@ -304,15 +318,6 @@ def tool_outputs(payload, name):
         for message in payload["messages"]
         if message["role"] == "tool" and message["tool_call_id"] in identifiers
     ]
-
-
-def settled_outputs(payload):
-    for message in payload["messages"]:
-        body = message.get("content")
-        if isinstance(body, str) and body.startswith(RESULTS_HEADER):
-            assert payload.get("tool_choice") == "none" and not payload.get("tools")
-            return json.loads(body.removeprefix(RESULTS_HEADER))
-    return []
 
 
 def eventually(probe, timeout=28):
@@ -657,8 +662,15 @@ def test_phase03_long_evidence_and_isolated_specialists_survive_recovery(
     assert before["usage"]["tools_in_flight"] == 0
     worker.kill()
     gate.release.set()
+    report = provider.block("report")
+    worker.start()
+    assert report.entered.wait(16)
+    committed_research = read(http, run_id)["research"]
+    worker.kill()
+    report.release.set()
     worker.start()
     finished = wait_for(http, run_id, "completed")
+    assert finished["research"] == committed_research
     sources = {item["id"]: item for item in finished["research"]["evidence"]}
     assert sources["WEB-01"]["text"].endswith("PAGE-TAIL-VERIFIED")
     assert len(sources) == 7 and finished["report"]["citations"] == ["WEB-01", "KB-01"]
@@ -666,27 +678,40 @@ def test_phase03_long_evidence_and_isolated_specialists_survive_recovery(
     assert provider.pages[0]["text"] == sources["WEB-01"]["text"][80:144]
     assert provider.calls["public_lookup"] == provider.calls["public_final"] == 1
     assert provider.calls["knowledge_lookup"] == provider.calls["knowledge_final"] == 2
+    assert provider.calls["followup_lookup"] == provider.calls["followup_final"] == 1
+    assert provider.calls["report"] == 2
     usage = finished["usage"]
     assert usage["calls_started"] == sum(provider.calls.values())
-    assert usage["calls_returned"] + 1 == usage["calls_started"]
-    assert usage["models_unconfirmed"] == 1 and usage["models_in_flight"] == 0
-    assert usage["tool_calls"] == usage["search_calls"] == 3
+    assert usage["calls_returned"] + 2 == usage["calls_started"]
+    assert usage["models_unconfirmed"] == 2 and usage["models_in_flight"] == 0
+    assert usage["tool_calls"] == usage["search_calls"] == 4
     selected = {
-        row["role"]: row
+        row["id"]: row
         for row in finished["agent_calls"]
         if row["id"] in finished["research"]["specialist_ids"]
     }
-    assert (
-        len(selected) == 2
-        and selected["public_web"]["id"] != selected["knowledge_base"]["id"]
+    assert Counter(row["role"] for row in selected.values()) == {
+        "public_web": 2,
+        "knowledge_base": 1,
+    }
+    assert len({row["sdk_call_id"] for row in selected.values()}) == 3
+    public = [row for row in selected.values() if row["role"] == "public_web"]
+    knowledge = next(
+        row for row in selected.values() if row["role"] == "knowledge_base"
     )
-    assert (
-        selected["public_web"]["sdk_call_id"]
-        != selected["knowledge_base"]["sdk_call_id"]
-    )
-    assert "FULL-SPECIALIST-TAIL" in selected["public_web"]["result"]
-    assert "PUBLIC-PRIVATE-SESSION" not in selected["knowledge_base"]["result"]
-    assert "WEB-01" in selected["knowledge_base"]["evidence_ids"]
+    assert any("FULL-SPECIALIST-TAIL" in row["result"] for row in public)
+    assert any(row["result"].startswith("复核时间线") for row in public)
+    assert "PUBLIC-PRIVATE-SESSION" not in knowledge["result"]
+    assert "WEB-01" in knowledge["evidence_ids"]
+    expected_evidence = [
+        {key: value for key, value in record.items() if value is not None}
+        for record in finished["research"]["evidence"]
+    ]
+    expected_specialists = [
+        {"role": selected[ref]["role"], "result": selected[ref]["result"]}
+        for ref in finished["research"]["specialist_ids"]
+    ]
+    assert provider.report_inputs == [(expected_evidence, expected_specialists)] * 2
     manager = next(
         row
         for row in finished["agent_calls"]

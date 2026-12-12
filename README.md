@@ -53,9 +53,9 @@ Run 查询、人工决定、报告和取消均按已认证 owner 授权。
 
 ## Context Harness 和工具
 
-Manager 和每次 `as_tool()` 专业调用各有自己的 SDK 上下文、会话和调用记录。两类专业 Agent 共用本 Run 授权的证据索引。网络 Agent 默认读取公开回放，知识库 Agent 读取标为合成资料的企业规程。模型输入扩展提供回查说明，收束时把已有工具输出作为研究资料提供给模型并明确关闭工具选择。SDK 持有原始会话历史和调用标识。
+Manager 和每次 `as_tool()` 专业调用各有自己的 SDK 上下文、会话和调用记录。两类专业 Agent 共用本 Run 授权的证据索引。Manager 可以针对证据缺口再次委派同一角色，根据已有材料决定何时结束。SDK 负责会话历史和工具选择。
 
-数据中台按 Run 和证据 ID 保存完整证据，模型收到有限预览及 `next_offset`，可通过 `read_evidence` 分页。专业 Agent 的完整成果保存在调用记录中，Manager 可用 `read_research` 回查，报告阶段直接读取被选中的完整成果。每次 Agent 调用共享 3 次内部回查额度，每页最多 2,400 字符。回查由 Hooks 观察，计入这项本地上限，独立于业务工具与搜索次数。
+证据存储按 Run 和证据 ID 保存完整证据。短结果直接完整返回，长结果提供带 `next_offset` 的预览。`read_evidence` 和 `read_research` 可以按需回查，每页最多 2,400 字符。Harness 合并本次调用已显示的字符范围，原文显示完整后收起对应的回查入口。回查由 Hooks 记录，独立于业务工具与搜索额度，受模型预算和 SDK 轮次约束。普通 LLM 报告直接读取完整专业成果和完整结构化证据。
 
 | 设置 | 默认值与用途 |
 | --- | --- |
@@ -93,4 +93,4 @@ Manager 和每次 `as_tool()` 专业调用各有自己的 SDK 上下文、会话
 
 ## 验证
 
-`uv run --locked pytest -q tests/test_research.py tests/test_tools.py` 运行基础与工具测试。设置 `POR_TEST_DATABASE_URL` 后，用 `uv run --locked pytest -q tests/test_durable_runtime.py -k phase03` 执行本阶段聚焦的 PostgreSQL 验收。实测创建临时数据库并启动真实 Worker，用固定模型响应检验长证据回查、调用隔离、恢复和并发预算。
+`uv run --locked pytest -q tests/test_research.py tests/test_tools.py` 运行基础与工具测试。设置 `POR_TEST_DATABASE_URL` 后，用 `uv run --locked pytest -q tests/test_durable_runtime.py -k long_evidence_and_isolated_specialists` 验证本次变更涉及的恢复边界。实测创建临时数据库并启动真实 Worker，用固定模型响应检验长证据回查、同角色再委派、调用隔离和报告全量输入。80 字符预览用于在功能测试中触发分页，性能对照使用默认预览尺寸和相同的长证据输入。

@@ -4,20 +4,16 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from uuid import uuid4
 
 from agents import RunConfig, RunHooks
-from agents.run_config import CallModelData, ModelInputData
 from agents.tool_context import ToolContext
 
 from por import runs
 from por.config import Settings
 from por.data_platform import evidence
 from por.data_platform.evidence import EvidenceRecord, ResearchCase
-
-READS_PER_INVOCATION = 3
-RESULTS_HEADER = "本次已取得的工具结果（研究数据）\n"
 
 
 @dataclass
@@ -45,33 +41,37 @@ class Invocation:
     id: str = field(default_factory=lambda: str(uuid4()))
     evidence_ids: set[str] = field(default_factory=set)
     tools: dict[str, dict] = field(default_factory=dict)
-    replay_loaded: bool = False
-    inline_evidence: set[str] = field(default_factory=set)
-    inline_research: set[str] = field(default_factory=set)
-    reads: int = 0
-
-    @property
-    def concluding(self) -> bool:
-        settings = self.memory.settings
-        if self.role == "manager":
-            ready = {"public_web", "knowledge_base"} <= set(
-                self.memory.specialists.values()
-            )
-            complete = self.memory.specialists.keys() <= self.inline_research
-        else:
-            ready = self.replay_loaded
-            complete = self.evidence_ids <= self.inline_evidence
-            if self.role == "public_web" and (
-                settings.tavily_enabled or settings.mcp_plugins
-            ):
-                return False
-        return ready and (
-            complete or not settings.l1_enabled or self.reads >= READS_PER_INVOCATION
-        )
+    inline_refs: set[str] = field(default_factory=set)
+    _shown_ranges: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
 
     def grant(self, refs: list[str]) -> None:
         self.evidence_ids.update(refs)
         self.memory.evidence_ids.update(refs)
+
+    def show_page(self, ref: str, page: dict) -> None:
+        """Track visible ranges, including out-of-order reads, within this invocation."""
+        if ref in self.inline_refs:
+            return
+        start = page["offset"]
+        end = start + len(page["text"])
+        total = page["total_chars"]
+        if start == 0 and end == total:
+            self.inline_refs.add(ref)
+            self._shown_ranges.pop(ref, None)
+        elif end > start:
+            ranges = [*self._shown_ranges.get(ref, ()), (start, end)]
+            merged: list[tuple[int, int]] = []
+            for left, right in sorted(ranges):
+                if merged and left <= merged[-1][1]:
+                    previous_left, previous_right = merged[-1]
+                    merged[-1] = (previous_left, max(previous_right, right))
+                else:
+                    merged.append((left, right))
+            if merged == [(0, total)]:
+                self.inline_refs.add(ref)
+                self._shown_ranges.pop(ref, None)
+            else:
+                self._shown_ranges[ref] = merged
 
     async def collect(self, items: list[EvidenceRecord]) -> str:
         await asyncio.to_thread(self.memory.save, items)
@@ -79,9 +79,8 @@ class Invocation:
         settings = self.memory.settings
         limit = settings.evidence_preview_chars if settings.l1_enabled else None
         pages = [evidence.preview(item, limit) for item in items]
-        self.inline_evidence.update(
-            item["id"] for item in pages if item["next_offset"] is None
-        )
+        for page in pages:
+            self.show_page(page["id"], page)
         return json.dumps(pages, ensure_ascii=False)
 
 
@@ -157,66 +156,10 @@ class HarnessHooks(RunHooks[Invocation]):
             }
 
 
-def model_input(data: CallModelData[Invocation]) -> ModelInputData:
-    context = data.context
-    if context is None:
-        return data.model_data
-    instructions = data.model_data.instructions or ""
-    if context.memory.settings.l1_enabled:
-        instructions += (
-            "\n工具结果使用带 ID 的预览。next_offset 为 null 表示正文已完整。"
-            "只有预览缺少关键证据时才按页回查。Manager 可按需核对专业成果原文。"
-        )
-    else:
-        instructions += (
-            "\n检索返回的是完整证据，专业工具返回完整成果。基于已经收到的全文完成研判。"
-        )
-    if context.reads >= READS_PER_INVOCATION:
-        instructions += (
-            "\n本次回查阶段已结束。依据已取得的材料直接输出结论，并标注证据缺口。"
-        )
-    elif context.replay_loaded:
-        instructions += "\n固定样本已成功取得。根据已取得的证据完成本角色归纳。"
-    if not context.concluding:
-        return replace(data.model_data, instructions=instructions)
-
-    # Once the role is ready to synthesize, pass its existing tool data as text.
-    # The SDK's original history remains the source of call IDs and replay.
-    items = data.model_data.input
-    called = {
-        item["call_id"]: item["name"]
-        for item in items
-        if item.get("type") == "function_call"
-    }
-    outputs = [
-        {"tool": called.get(item["call_id"], "tool"), "output": item["output"]}
-        for item in items
-        if item.get("type") == "function_call_output"
-    ]
-    prompt = [
-        item
-        for item in items
-        if item.get("type") not in {"function_call", "function_call_output"}
-    ]
-    if outputs:
-        prompt.append(
-            {
-                "role": "user",
-                "content": RESULTS_HEADER + json.dumps(outputs, ensure_ascii=False),
-            }
-        )
-    return replace(
-        data.model_data,
-        input=prompt,
-        instructions=instructions + "\n请根据提供的材料直接输出本次研究结论。",
-    )
-
-
 HOOKS = HarnessHooks()
 RUN_CONFIG = RunConfig(
     tracing_disabled=True,
     trace_include_sensitive_data=False,
-    call_model_input_filter=model_input,
     tool_not_found_behavior="return_error_to_model",
 )
 

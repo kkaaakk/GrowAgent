@@ -5,12 +5,12 @@ import os
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from agents import ModelResponse, OpenAIChatCompletionsModel, RunHooks
+from agents import ModelResponse, OpenAIChatCompletionsModel
 from openai import AsyncOpenAI
 
 from por import runs
 from por.config import ConfigurationError, Settings
-from por.data_platform.evidence import EvidenceStore
+from por.harness import current_invocation
 
 _CONNECTIONS = {
     "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com"),
@@ -33,7 +33,7 @@ def model_client(settings: Settings) -> AsyncOpenAI:
     )
 
 
-class ModelMeter(RunHooks[EvidenceStore]):
+class ModelMeter:
     """Meter provider calls inside their recovery boundary, including child Runner calls."""
 
     def __init__(self, run_id: str, limit: int | None) -> None:
@@ -41,10 +41,6 @@ class ModelMeter(RunHooks[EvidenceStore]):
         self.limit = limit
         self._inflight: set[asyncio.Task] = set()
         self._closing = False
-
-    async def on_tool_start(self, context, agent, tool) -> None:
-        # Used by the specialist Runner inside its durable step.
-        await asyncio.to_thread(runs.check_active, self.run_id)
 
     async def call(self, component: str, invoke: Callable[[], Awaitable[T]]) -> T:
         if self._closing:
@@ -59,8 +55,13 @@ class ModelMeter(RunHooks[EvidenceStore]):
                 self._inflight.discard(task)
 
     async def _call(self, component: str, invoke: Callable[[], Awaitable[T]]) -> T:
+        context = current_invocation.get()
         call_id = await asyncio.to_thread(
-            runs.admit_model, self.run_id, component, self.limit
+            runs.admit_model,
+            self.run_id,
+            component,
+            self.limit,
+            context.id if context else None,
         )
         try:
             result = await invoke()

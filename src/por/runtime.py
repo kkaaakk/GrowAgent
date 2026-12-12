@@ -1,13 +1,17 @@
 """Planning, native Manager execution and the plain report model call."""
 
+import asyncio
 import json
 
 from dbos_openai_agents import DBOSRunner
 
-from por.agents import RUN_CONFIG, build_manager
+from por import runs
+from por.agents import build_manager
 from por.brief import PlanDecision
 from por.config import Settings
-from por.data_platform.evidence import CaseId, EvidenceRecord, EvidenceStore, load_case
+from por.data_platform import evidence
+from por.data_platform.evidence import CaseId, load_case
+from por.harness import HOOKS, RUN_CONFIG, Invocation, RunMemory, bind_invocation
 from por.models import THINKING_DISABLED, ModelMeter, model_client
 from por.report import generate_report
 
@@ -73,17 +77,20 @@ async def research(
     case = load_case(case_id)
     if case.version != case_version:
         raise ValueError("The frozen case version is unavailable in this worker.")
-    evidence = EvidenceStore(case)
+    memory = RunMemory(run_id, settings, case)
+    invocation = Invocation(memory, "manager", "manager")
     meter = ModelMeter(run_id, settings.settled_token_limit)
     async with model_client(settings) as client:
         try:
-            result = await DBOSRunner.run(
-                build_manager(client, settings, meter),
-                f"{question}\n\n已批准的 Research Brief\n{brief['markdown']}",
-                context=evidence,
-                run_config=RUN_CONFIG,
-                max_turns=settings.manager_max_turns,
-            )
+            async with bind_invocation(invocation):
+                result = await DBOSRunner.run(
+                    build_manager(client, settings, meter),
+                    f"{question}\n\n已批准的 Research Brief\n{brief['markdown']}",
+                    context=invocation,
+                    hooks=HOOKS,
+                    run_config=RUN_CONFIG,
+                    max_turns=settings.manager_max_turns,
+                )
         finally:
             await meter.drain()
     if (
@@ -92,17 +99,31 @@ async def research(
         or not result.final_output.strip()
     ):
         raise ValueError("The Manager did not complete a research conclusion.")
-    if evidence.consulted_sources != {"public_web", "synthetic_internal"}:
+    refs = sorted(invocation.evidence_ids)
+    records = await asyncio.to_thread(memory.records, refs)
+    if not {"public_web", "synthetic_internal"} <= {record.kind for record in records}:
         raise ValueError("Research requires evidence from both source-specific Agents.")
     return {
         "conclusion": result.final_output.strip(),
-        "evidence": [record.model_dump(mode="json") for record in evidence.snapshot()],
+        "evidence_ids": refs,
+        "specialist_ids": sorted(
+            memory.specialists, key=lambda ref: memory.specialists[ref]
+        ),
     }
 
 
 async def report(
     run_id: str, question: str, brief: dict, research_result: dict, settings: Settings
 ) -> dict:
+    def load_evidence():
+        with runs.engine().connect() as db:
+            return evidence.read_records(db, run_id, research_result["evidence_ids"])
+
+    records = await asyncio.to_thread(load_evidence)
+    specialists = []
+    for ref in research_result["specialist_ids"]:
+        result = await asyncio.to_thread(runs.agent_result, run_id, ref)
+        specialists.append({"role": result["role"], "result": result["result"]})
     meter = ModelMeter(run_id, settings.settled_token_limit)
     async with model_client(settings) as client:
         try:
@@ -111,10 +132,8 @@ async def report(
                 settings,
                 f"{question}\n\n已批准的 Research Brief\n{brief['markdown']}",
                 research_result["conclusion"],
-                [
-                    EvidenceRecord.model_validate(record)
-                    for record in research_result["evidence"]
-                ],
+                records,
+                specialists,
                 meter,
             )
         finally:

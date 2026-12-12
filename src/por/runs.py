@@ -28,10 +28,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from por.brief import Approval, Clarification, ResearchRequest
 from por.config import Settings, database_url
+from por.data_platform import evidence
 from por.data_platform.evidence import load_case
 
 APP = "public-opinion-research-v2"
-VERSION = "phase02-v1"
+VERSION = "phase03-v1"
 SYSTEM = "por_dbos"
 QUEUE = "por-research"
 WORKFLOW = "por.run"
@@ -78,8 +79,58 @@ _calls = Table(
         index=True,
     ),
     Column("component", String, nullable=False),
+    Column("invocation_id", Uuid(as_uuid=False)),
     Column("status", String, nullable=False),
     Column("usage", JSONB(none_as_null=True)),
+    Column(
+        "started_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.clock_timestamp(),
+    ),
+    Column("finished_at", DateTime(timezone=True)),
+)
+_tools = Table(
+    "tool_calls",
+    _metadata,
+    Column("id", Uuid(as_uuid=False), primary_key=True),
+    Column(
+        "run_id",
+        Uuid(as_uuid=False),
+        ForeignKey(_runs.c.id),
+        nullable=False,
+        index=True,
+    ),
+    Column("invocation_id", Uuid(as_uuid=False), nullable=False),
+    Column("sdk_call_id", String, nullable=False),
+    Column("name", String, nullable=False),
+    Column("search", Boolean, nullable=False),
+    Column("status", String, nullable=False),
+    Column(
+        "started_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.clock_timestamp(),
+    ),
+    Column("finished_at", DateTime(timezone=True)),
+)
+_agents = Table(
+    "agent_calls",
+    _metadata,
+    Column("id", Uuid(as_uuid=False), primary_key=True),
+    Column(
+        "run_id",
+        Uuid(as_uuid=False),
+        ForeignKey(_runs.c.id),
+        nullable=False,
+        index=True,
+    ),
+    Column("role", String, nullable=False),
+    Column("sdk_call_id", String, nullable=False),
+    Column("status", String, nullable=False),
+    Column("result", String),
+    Column("evidence_ids", JSONB),
+    Column("tools", JSONB),
     Column(
         "started_at",
         DateTime(timezone=True),
@@ -104,6 +155,10 @@ class RunCancelled(AgentsException):
 
 class TokenLimitReached(AgentsException):
     """Settled Usage reached this Run's configured threshold."""
+
+
+class CallLimitReached(AgentsException):
+    """The specified physical call allowance is exhausted."""
 
 
 @lru_cache(maxsize=4)
@@ -139,6 +194,12 @@ def prepare_database() -> None:
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext('por-v2-schema-init'))"))
         db.execute(text("CREATE SCHEMA IF NOT EXISTS por_app"))
         _metadata.create_all(db)
+        db.execute(
+            text(
+                "ALTER TABLE por_app.model_calls ADD COLUMN IF NOT EXISTS invocation_id uuid"
+            )
+        )
+        evidence.prepare(db)
     datasource(database_url())
 
 
@@ -315,6 +376,7 @@ def finish(
         return row["phase"]
     if row["cancel_requested"]:
         phase, report, error = "cancelled", None, None
+    _mark_unconfirmed(db, run_id)
     _write(
         db,
         run_id,
@@ -332,10 +394,54 @@ def check_active(run_id: str) -> None:
         _active(db, run_id)
 
 
-def admit_model(run_id: str, component: str, limit: int | None) -> str:
+def _mark_unconfirmed(db, run_id: str) -> None:
+    for table, state in (
+        (_calls, "admitted"),
+        (_tools, "admitted"),
+        (_agents, "running"),
+    ):
+        db.execute(
+            update(table)
+            .where(table.c.run_id == run_id, table.c.status == state)
+            .values(status="unconfirmed", finished_at=func.clock_timestamp())
+        )
+
+
+def begin_attempt(run_id: str) -> None:
+    """Close receipts left in flight by the prior execution under native recovery."""
+    with engine().begin() as db:
+        _row(db, run_id, lock=True)
+        _mark_unconfirmed(db, run_id)
+
+
+def _check_call_limit(
+    db, table, run_id: str, resource: str, limit: int | None, *where
+) -> None:
+    if (
+        limit is not None
+        and db.scalar(
+            select(func.count())
+            .select_from(table)
+            .where(table.c.run_id == run_id, *where)
+        )
+        >= limit
+    ):
+        raise CallLimitReached(resource)
+
+
+def admit_model(
+    run_id: str, component: str, limit: int | None, invocation_id: str | None = None
+) -> str:
     call_id = str(uuid4())
     with engine().begin() as db:
-        _active(db, run_id)
+        row = _active(db, run_id)
+        _check_call_limit(
+            db,
+            _calls,
+            run_id,
+            "model_calls",
+            row["configuration"].get("max_model_calls"),
+        )
         if limit is not None:
             settled = db.scalar(
                 select(
@@ -350,7 +456,11 @@ def admit_model(run_id: str, component: str, limit: int | None) -> str:
                 )
         db.execute(
             insert(_calls).values(
-                id=call_id, run_id=run_id, component=component, status="admitted"
+                id=call_id,
+                run_id=run_id,
+                component=component,
+                invocation_id=invocation_id,
+                status="admitted",
             )
         )
     return call_id
@@ -364,10 +474,133 @@ def settle_model(run_id: str, call_id: str, status: str, usage: dict | None) -> 
             .where(
                 _calls.c.id == call_id,
                 _calls.c.run_id == run_id,
-                _calls.c.status == "admitted",
+                _calls.c.status.in_(("admitted", "unconfirmed")),
             )
             .values(status=status, usage=usage, finished_at=func.clock_timestamp())
         )
+
+
+def admit_tool(
+    run_id: str, invocation_id: str, sdk_call_id: str, name: str, search: bool
+) -> str:
+    call_id = str(uuid4())
+    with engine().begin() as db:
+        config = _active(db, run_id)["configuration"]
+        _check_call_limit(
+            db, _tools, run_id, "tool_calls", config.get("max_tool_calls")
+        )
+        if search:
+            _check_call_limit(
+                db,
+                _tools,
+                run_id,
+                "search_calls",
+                config.get("max_search_calls"),
+                _tools.c.search.is_(True),
+            )
+        db.execute(
+            insert(_tools).values(
+                id=call_id,
+                run_id=run_id,
+                invocation_id=invocation_id,
+                sdk_call_id=sdk_call_id,
+                name=name,
+                search=search,
+                status="admitted",
+            )
+        )
+    return call_id
+
+
+def settle_tool(run_id: str, call_id: str, status: str) -> None:
+    with engine().begin() as db:
+        _row(db, run_id, lock=True)
+        db.execute(
+            update(_tools)
+            .where(
+                _tools.c.run_id == run_id,
+                _tools.c.id == call_id,
+                _tools.c.status.in_(("admitted", "unconfirmed")),
+            )
+            .values(status=status, finished_at=func.clock_timestamp())
+        )
+
+
+def start_agent(run_id: str, invocation_id: str, role: str, sdk_call_id: str) -> None:
+    with engine().begin() as db:
+        db.execute(
+            pg_insert(_agents)
+            .values(
+                id=invocation_id,
+                run_id=run_id,
+                role=role,
+                sdk_call_id=sdk_call_id,
+                status="running",
+            )
+            .on_conflict_do_nothing()
+        )
+
+
+def finish_agent(
+    run_id: str,
+    invocation_id: str,
+    status: str,
+    result: str | None,
+    refs: list[str],
+    tools: list[dict],
+) -> None:
+    with engine().begin() as db:
+        db.execute(
+            update(_agents)
+            .where(
+                _agents.c.run_id == run_id,
+                _agents.c.id == invocation_id,
+                _agents.c.status == "running",
+            )
+            .values(
+                status=status,
+                result=result,
+                evidence_ids=refs,
+                tools=tools,
+                finished_at=func.clock_timestamp(),
+            )
+        )
+
+
+def agent_result(run_id: str, invocation_id: str) -> dict:
+    with engine().connect() as db:
+        item = (
+            db.execute(
+                select(_agents).where(
+                    _agents.c.run_id == run_id,
+                    _agents.c.id == invocation_id,
+                    _agents.c.status == "completed",
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if item is None:
+            raise RunNotFound("Research result not found.")
+        return dict(item)
+
+
+def _tool_usage(db, run_id: str) -> dict:
+    receipts = [
+        dict(row)
+        for row in db.execute(
+            select(_tools)
+            .where(_tools.c.run_id == run_id)
+            .order_by(_tools.c.started_at, _tools.c.id)
+        ).mappings()
+    ]
+    return {
+        "tool_calls": len(receipts),
+        "search_calls": sum(row["search"] for row in receipts),
+        "tools_in_flight": sum(row["status"] == "admitted" for row in receipts),
+        "tools_unconfirmed": sum(row["status"] == "unconfirmed" for row in receipts),
+        "tool_receipts": receipts,
+    }
 
 
 def _usage(db, run_id: str) -> dict:
@@ -379,7 +612,9 @@ def _usage(db, run_id: str) -> dict:
     ).mappings():
         receipts.append(
             {
+                "id": row["id"],
                 "component": row["component"],
+                "invocation_id": row["invocation_id"],
                 "status": row["status"],
                 **(row["usage"] or {}),
             }
@@ -393,9 +628,16 @@ def _usage(db, run_id: str) -> dict:
     return {
         "calls_started": len(receipts),
         "calls_returned": sum(r["status"] == "returned" for r in receipts),
+        "models_in_flight": sum(r["status"] == "admitted" for r in receipts),
+        "models_unconfirmed": sum(
+            r["status"] == "unconfirmed"
+            or (r["status"] == "returned" and r.get("total_tokens") is None)
+            for r in receipts
+        ),
         "complete": complete,
         **totals,
         "receipts": receipts,
+        **_tool_usage(db, run_id),
     }
 
 
@@ -403,6 +645,21 @@ def read(run_id: str, owner: str) -> dict:
     with engine().connect() as db:
         record = dict(_row(db, run_id, owner=owner))
         usage = _usage(db, run_id)
+        agent_calls = [
+            dict(row)
+            for row in db.execute(
+                select(_agents)
+                .where(_agents.c.run_id == run_id)
+                .order_by(_agents.c.started_at, _agents.c.id)
+            ).mappings()
+        ]
+        if record["research"] and "evidence_ids" in record["research"]:
+            record["research"]["evidence"] = [
+                item.model_dump(mode="json")
+                for item in evidence.read_records(
+                    db, run_id, record["research"]["evidence_ids"]
+                )
+            ]
     native = client().retrieve_workflow(run_id).get_status().status
     phase = record.pop("phase")
     started: datetime | None = record["started_at"]
@@ -424,6 +681,7 @@ def read(run_id: str, owner: str) -> dict:
         "phase": phase,
         "native_status": native,
         "usage": usage,
+        "agent_calls": agent_calls,
         "duration_ms": round((finished - started).total_seconds() * 1000)
         if started and finished
         else None,

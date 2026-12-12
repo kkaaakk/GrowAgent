@@ -10,6 +10,7 @@ from dbos import error as dbos_error
 from openai import APIStatusError
 
 from por import runs, runtime
+from por.agents import SpecialistExecutionError
 from por.brief import MAX_CLARIFICATIONS, MAX_EDITS
 from por.config import Settings, database_url, positive_env
 from por.report import InvalidReport
@@ -114,6 +115,8 @@ async def _approved_brief(
 async def run_workflow(run_id: str) -> str:
     stage = "planning"
     try:
+        # Physical receipts belong to executor attempts and deliberately are not replayed.
+        await asyncio.to_thread(runs.begin_attempt, run_id)
         request = await _tx("por.begin", runs.begin_run, run_id)
         settings = Settings.model_validate(request["configuration"])
         question = request["question"]
@@ -160,7 +163,15 @@ async def run_workflow(run_id: str) -> str:
         failure = {"stage": stage, "kind": type(error).__name__}
         if isinstance(error, APIStatusError):
             failure["provider_status"] = error.status_code
-        if isinstance(error, InvalidReport):
+        if isinstance(
+            error,
+            (
+                InvalidReport,
+                SpecialistExecutionError,
+                runs.CallLimitReached,
+                runs.TokenLimitReached,
+            ),
+        ):
             failure["detail"] = str(error)
         outcome = await _tx("por.finish", runs.finish, run_id, "failed", None, failure)
         if outcome == "failed":

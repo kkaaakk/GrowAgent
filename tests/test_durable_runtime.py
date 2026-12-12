@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Lock, Thread
@@ -26,13 +27,21 @@ pytestmark = pytest.mark.skipif(
 ALICE = {"Authorization": "Bearer local-alice-test-token"}
 BOB = {"Authorization": "Bearer local-bobby-test-token"}
 _WORKER = """
-import sys
+import os, sys
 from openai import AsyncOpenAI
 from por import runtime
+from por.data_platform.evidence import load_case
 from por.workflow import run_worker
 runtime.model_client = lambda settings: AsyncOpenAI(
     base_url=sys.argv[1], api_key='local-fixture-token', timeout=30, max_retries=0,
 )
+if os.environ.get('POR_TEST_LONG_REPLAY') == 'yes':
+    def long_case(case_id):
+        case = load_case(case_id)
+        first, *rest = case.evidence
+        long = first.model_copy(update={'text': first.text + '｜测试长文｜' * 320 + 'PAGE-TAIL-VERIFIED'})
+        return case.model_copy(update={'evidence': (long, *rest)})
+    runtime.load_case = long_case
 run_worker('phase02-test-worker')
 """
 
@@ -50,6 +59,11 @@ class ReplayProvider:
         self.models = []
         self.lock = Lock()
         self.gate = None
+        self.long = False
+        self.pages = []
+        self.report_inputs = []
+        self.omit_usage = None
+        self.truncate_report = False
 
     def block(self, component):
         self.gate = Gate(component)
@@ -85,8 +99,11 @@ class ReplayProvider:
             )
         elif "你负责企业突发舆情研究" in system:
             component = "manager_final" if has_tool else "manager_dispatch"
-            if has_tool:
-                assert not names
+            if self.long:
+                component, content, functions = self.long_manager(payload, names)
+            elif has_tool:
+                assert {"research_public_web", "research_knowledge_base"} <= names
+                assert "read_research" not in names
                 content = "公开材料 [WEB-01]，合成响应依据 [KB-01]。"
             else:
                 assert names == {"research_public_web", "research_knowledge_base"}
@@ -96,23 +113,50 @@ class ReplayProvider:
                 ]
         elif "你负责网络检索" in system:
             component = "public_final" if has_tool else "public_lookup"
-            if has_tool:
-                assert not names
+            if self.long:
+                component, content, functions = self.long_public(payload, names)
+            elif has_tool:
+                assert "search_public_evidence" in names
                 content = "公开材料记载了争议起点。[WEB-01]"
             else:
-                assert names == {"search_public_evidence"}
+                assert "search_public_evidence" in names and names <= {
+                    "search_public_evidence",
+                    "read_evidence",
+                }
                 functions = [("search_public_evidence", {"topic": "all"})]
         elif "你负责知识库检索" in system:
             component = "knowledge_final" if has_tool else "knowledge_lookup"
             if has_tool:
-                assert not names
+                assert "search_knowledge_evidence" in names
+                if self.long:
+                    self.pages.append(tool_outputs(payload, "read_evidence")[0])
                 content = "合成企业内部资料供演练。[KB-01]"
             else:
-                assert names == {"search_knowledge_evidence"}
+                assert "search_knowledge_evidence" in names and names <= {
+                    "search_knowledge_evidence",
+                    "read_evidence",
+                }
                 functions = [("search_knowledge_evidence", {"topic": "all"})]
+                if self.long:
+                    assert "read_evidence" in names
+                    assert "PUBLIC-PRIVATE-SESSION" not in json.dumps(
+                        payload["messages"]
+                    )
+                    functions.append(
+                        ("read_evidence", {"ref": "WEB-01", "offset": 80, "limit": 64})
+                    )
         else:
             component = "report"
             assert not names and "证据记录" in payload["messages"][-1]["content"]
+            if self.long:
+                request = payload["messages"][-1]["content"]
+                findings, raw_evidence = request.rsplit("\n证据记录\n", 1)
+                self.report_inputs.append(
+                    (
+                        json.loads(raw_evidence),
+                        json.loads(findings.rsplit("\n专业成果\n", 1)[1]),
+                    )
+                )
             content = (
                 "# 西贝舆情报告\n公开争议见 [WEB-01]。合成企业内部资料见 [KB-01]。"
             )
@@ -141,7 +185,10 @@ class ReplayProvider:
                 }
                 for index, (name, args) in enumerate(functions)
             ]
-        return {
+        finish = "tool_calls" if functions else "stop"
+        if component == "report" and self.truncate_report:
+            finish = "length"
+        response = {
             "id": f"chatcmpl-{number}",
             "object": "chat.completion",
             "created": 1,
@@ -150,11 +197,127 @@ class ReplayProvider:
                 {
                     "index": 0,
                     "message": message,
-                    "finish_reason": "tool_calls" if functions else "stop",
+                    "finish_reason": finish,
                 }
             ],
             "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
         }
+        if component == self.omit_usage:
+            del response["usage"]
+        return response
+
+    def long_manager(self, payload, names):
+        public = tool_outputs(payload, "research_public_web")
+        knowledge = tool_outputs(payload, "research_knowledge_base")
+        assert {"research_public_web", "research_knowledge_base"} <= names
+        assert payload.get("tool_choice") != "none"
+        if not public:
+            assert names == {"research_public_web", "research_knowledge_base"}
+            return (
+                "manager_dispatch",
+                None,
+                [("research_public_web", {"input": "核对长公开证据"})],
+            )
+        if not knowledge:
+            assert public[0]["next_offset"] == 400
+            assert "FULL-SPECIALIST-TAIL" not in public[0]["text"]
+            return (
+                "manager_knowledge",
+                None,
+                [("research_knowledge_base", {"input": "独立核对规程，可回查 WEB-01"})],
+            )
+        memory = tool_outputs(payload, "read_research")
+        if not memory:
+            assert "read_research" in names
+            return (
+                "manager_memory",
+                None,
+                [
+                    (
+                        "read_research",
+                        {
+                            "ref": public[0]["research_id"],
+                            "offset": public[0]["total_chars"] - 64,
+                            "limit": 64,
+                        },
+                    )
+                ],
+            )
+        assert "FULL-SPECIALIST-TAIL" in memory[0]["text"]
+        if len(public) == 1:
+            return (
+                "manager_followup",
+                None,
+                [("research_public_web", {"input": "复核日期缺口，查看 WEB-04。"})],
+            )
+        assert public[1]["research_id"] != public[0]["research_id"]
+        return "manager_final", "公开事实 [WEB-01] 和合成规程 [KB-01]。", []
+
+    def long_public(self, payload, names):
+        lookups = tool_outputs(payload, "search_public_evidence")
+        if "复核日期缺口" in json.dumps(payload["messages"], ensure_ascii=False):
+            assert "PUBLIC-PRIVATE-SESSION" not in json.dumps(payload["messages"])
+            if not lookups:
+                assert "search_public_evidence" in names
+                return (
+                    "followup_lookup",
+                    None,
+                    [("search_public_evidence", {"topic": "timeline"})],
+                )
+            assert any(record["id"] == "WEB-04" for record in lookups[0])
+            return "followup_final", "复核时间线，监管部门进展参见 [WEB-04]。", []
+        if not lookups:
+            assert "search_public_evidence" in names
+            return "public_lookup", None, [("search_public_evidence", {"topic": "all"})]
+        first = next(record for record in lookups[0] if record["id"] == "WEB-01")
+        assert len(first["text"]) == first["next_offset"] == 80
+        assert first["total_chars"] > 1000
+        pages = tool_outputs(payload, "read_evidence")
+        assert "read_evidence" in names
+        if not pages:
+            return (
+                "public_page",
+                None,
+                [("read_evidence", {"ref": "WEB-01", "offset": 80, "limit": 64})],
+            )
+        if len(pages) == 1:
+            assert len(pages[0]["text"]) == 64 and pages[0]["next_offset"] == 144
+            return (
+                "public_tail",
+                None,
+                [
+                    (
+                        "read_evidence",
+                        {
+                            "ref": "WEB-01",
+                            "offset": first["total_chars"] - 64,
+                            "limit": 64,
+                        },
+                    )
+                ],
+            )
+        assert pages[-1]["text"].endswith("PAGE-TAIL-VERIFIED")
+        return (
+            "public_final",
+            "PUBLIC-PRIVATE-SESSION "
+            + "公开材料核对。" * 120
+            + " FULL-SPECIALIST-TAIL [WEB-01]",
+            [],
+        )
+
+
+def tool_outputs(payload, name):
+    identifiers = {
+        call["id"]
+        for message in payload["messages"]
+        for call in message.get("tool_calls", [])
+        if call["function"]["name"] == name
+    }
+    return [
+        json.loads(message["content"])
+        for message in payload["messages"]
+        if message["role"] == "tool" and message["tool_call_id"] in identifiers
+    ]
 
 
 def eventually(probe, timeout=28):
@@ -196,7 +359,7 @@ class Worker:
 
 
 @pytest.fixture
-def system(monkeypatch, tmp_path):
+def system(monkeypatch, tmp_path, request):
     original = make_url(os.environ["POR_TEST_DATABASE_URL"])
     name = "por_p2_test_" + uuid4().hex[:12]
     admin = create_engine(original, isolation_level="AUTOCOMMIT")
@@ -208,12 +371,27 @@ def system(monkeypatch, tmp_path):
     monkeypatch.delenv("POR_MODEL", raising=False)
     monkeypatch.delenv("POR_TOKEN_LIMIT", raising=False)
     monkeypatch.setenv(
+        "POR_TEST_LONG_REPLAY", "yes" if getattr(request, "param", False) else "no"
+    )
+    monkeypatch.setenv("POR_ENABLE_TAVILY", "false")
+    monkeypatch.setenv("POR_MCP_PLUGINS", "")
+    monkeypatch.setenv("POR_L1_ENABLED", "true")
+    monkeypatch.setenv(
+        "POR_EVIDENCE_PREVIEW_CHARS",
+        "80" if getattr(request, "param", False) else "360",
+    )
+    monkeypatch.setenv(
+        "POR_RESEARCH_PREVIEW_CHARS",
+        "400" if getattr(request, "param", False) else "900",
+    )
+    monkeypatch.setenv(
         "POR_API_TOKENS",
         json.dumps(
             {"alice": "local-alice-test-token", "bob": "local-bobby-test-token"}
         ),
     )
     provider = ReplayProvider()
+    provider.long = getattr(request, "param", False)
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -467,3 +645,188 @@ def test_cancellation_fences_new_work_and_wins_before_report_commit(system):
     dispatch.release.set()
     stopped = wait_for(http, researching, "cancelled")
     assert stopped["usage"]["calls_started"] == stopped["usage"]["calls_returned"] == 2
+
+
+@pytest.mark.parametrize("system", [True], indirect=True)
+def test_phase03_long_evidence_and_isolated_specialists_survive_recovery(
+    system, tmp_path
+):
+    http, provider, worker = system
+    gate = provider.block("knowledge_final")
+    run_id = submit(http, "p3-l1-recovery")["id"]
+    approval = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, approval["version"]).status_code == 202
+    assert gate.entered.wait(16)
+    before = read(http, run_id)
+    assert before["usage"]["models_in_flight"] == 1
+    assert before["usage"]["tools_in_flight"] == 0
+    worker.kill()
+    gate.release.set()
+    report = provider.block("report")
+    worker.start()
+    assert report.entered.wait(16)
+    committed_research = read(http, run_id)["research"]
+    worker.kill()
+    report.release.set()
+    worker.start()
+    finished = wait_for(http, run_id, "completed")
+    assert finished["research"] == committed_research
+    sources = {item["id"]: item for item in finished["research"]["evidence"]}
+    assert sources["WEB-01"]["text"].endswith("PAGE-TAIL-VERIFIED")
+    assert len(sources) == 7 and finished["report"]["citations"] == ["WEB-01", "KB-01"]
+    assert provider.pages[0] == provider.pages[1]
+    assert provider.pages[0]["text"] == sources["WEB-01"]["text"][80:144]
+    assert provider.calls["public_lookup"] == provider.calls["public_final"] == 1
+    assert provider.calls["knowledge_lookup"] == provider.calls["knowledge_final"] == 2
+    assert provider.calls["followup_lookup"] == provider.calls["followup_final"] == 1
+    assert provider.calls["report"] == 2
+    usage = finished["usage"]
+    assert usage["calls_started"] == sum(provider.calls.values())
+    assert usage["calls_returned"] + 2 == usage["calls_started"]
+    assert usage["models_unconfirmed"] == 2 and usage["models_in_flight"] == 0
+    assert usage["tool_calls"] == usage["search_calls"] == 4
+    selected = {
+        row["id"]: row
+        for row in finished["agent_calls"]
+        if row["id"] in finished["research"]["specialist_ids"]
+    }
+    assert Counter(row["role"] for row in selected.values()) == {
+        "public_web": 2,
+        "knowledge_base": 1,
+    }
+    assert len({row["sdk_call_id"] for row in selected.values()}) == 3
+    public = [row for row in selected.values() if row["role"] == "public_web"]
+    knowledge = next(
+        row for row in selected.values() if row["role"] == "knowledge_base"
+    )
+    assert any("FULL-SPECIALIST-TAIL" in row["result"] for row in public)
+    assert any(row["result"].startswith("复核时间线") for row in public)
+    assert "PUBLIC-PRIVATE-SESSION" not in knowledge["result"]
+    assert "WEB-01" in knowledge["evidence_ids"]
+    expected_evidence = [
+        {key: value for key, value in record.items() if value is not None}
+        for record in finished["research"]["evidence"]
+    ]
+    expected_specialists = [
+        {"role": selected[ref]["role"], "result": selected[ref]["result"]}
+        for ref in finished["research"]["specialist_ids"]
+    ]
+    assert provider.report_inputs == [(expected_evidence, expected_specialists)] * 2
+    manager = next(
+        row
+        for row in finished["agent_calls"]
+        if row["role"] == "manager" and row["status"] == "completed"
+    )
+    assert "read_research" in {call["name"] for call in manager["tools"]}
+    assert any(
+        row["status"] == "unconfirmed" and row["role"] == "knowledge_base"
+        for row in finished["agent_calls"]
+    )
+    (tmp_path / "l1-recovery.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "status": finished["status"],
+                "stored_chars": len(sources["WEB-01"]["text"]),
+                "preview_chars": 80,
+                "evidence_ids": sorted(sources),
+                "citations": finished["report"]["citations"],
+                "provider_calls": dict(provider.calls),
+                "usage": {
+                    key: value
+                    for key, value in usage.items()
+                    if key not in {"receipts", "tool_receipts"}
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_phase03_atomic_call_limits_under_concurrent_admission(system, monkeypatch):
+    http, provider, _ = system
+    for env, value in (
+        ("POR_MAX_MODEL_CALLS", "2"),
+        ("POR_MAX_TOOL_CALLS", "2"),
+        ("POR_MAX_SEARCH_CALLS", "1"),
+    ):
+        monkeypatch.setenv(env, value)
+    gate = provider.block("plan")
+    run_id = submit(http, "p3-atomic-budget")["id"]
+    assert gate.entered.wait(15)
+    invocation_id = str(uuid4())
+
+    def race(candidate):
+        try:
+            return "admitted", candidate()
+        except runs.CallLimitReached as exc:
+            return "rejected", str(exc)
+
+    def model(_index):
+        return race(lambda: runs.admit_model(run_id, "fake-contender", None))
+
+    def search(index):
+        return race(
+            lambda: runs.admit_tool(
+                run_id, invocation_id, str(index), "fake-search", True
+            )
+        )
+
+    try:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            model_results = list(pool.map(model, range(6)))
+            search_results = list(pool.map(search, range(6)))
+        assert [status for status, _ in model_results].count("admitted") == 1
+        assert {reason for status, reason in model_results if status == "rejected"} == {
+            "model_calls"
+        }
+        assert [status for status, _ in search_results].count("admitted") == 1
+        assert {
+            reason for status, reason in search_results if status == "rejected"
+        } == {"search_calls"}
+        runs.admit_tool(run_id, invocation_id, "plain", "fake-fetch", False)
+        with pytest.raises(runs.CallLimitReached, match="tool_calls"):
+            runs.admit_tool(run_id, invocation_id, "extra", "fake-fetch", False)
+        admitted = read(http, run_id)["usage"]
+        assert admitted["models_in_flight"] == admitted["tools_in_flight"] == 2
+        assert admitted["tool_calls"] == 2 and admitted["search_calls"] == 1
+        assert http.post(f"/runs/{run_id}/cancel", headers=ALICE).status_code == 202
+    finally:
+        gate.release.set()
+    cancelled = wait_for(http, run_id, "cancelled")["usage"]
+    assert cancelled["models_in_flight"] == cancelled["tools_in_flight"] == 0
+    assert cancelled["models_unconfirmed"] == 1 and cancelled["tools_unconfirmed"] == 2
+
+
+def test_phase03_token_threshold_missing_usage_and_truncated_report(
+    system, monkeypatch
+):
+    http, provider, _ = system
+    monkeypatch.setenv("POR_TOKEN_LIMIT", "20")
+    run_id = submit(http, "p3-settled-threshold")["id"]
+    approval = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, approval["version"]).status_code == 202
+    denied = wait_for(http, run_id, "failed")
+    assert denied["error"]["kind"] == "TokenLimitReached"
+    assert (
+        denied["usage"]["calls_started"] == 1 and denied["usage"]["total_tokens"] == 20
+    )
+    assert denied["usage"]["tool_calls"] == 0
+
+    monkeypatch.delenv("POR_TOKEN_LIMIT")
+    provider.omit_usage = "plan"
+    provider.truncate_report = True
+    run_id = submit(http, "p3-truncation")["id"]
+    approval = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, approval["version"]).status_code == 202
+    failed = wait_for(http, run_id, "failed")
+    assert failed["error"]["kind"] == "InvalidReport"
+    assert failed["report"] is None and failed["research"] is not None
+    assert failed["usage"]["calls_started"] == failed["usage"]["calls_returned"] == 8
+    assert (
+        failed["usage"]["models_unconfirmed"] == 1
+        and failed["usage"]["complete"] is False
+    )
+    assert failed["usage"]["total_tokens"] == 140

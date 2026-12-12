@@ -1,5 +1,6 @@
 """Generate a Markdown report through one ordinary, metered completion."""
 
+import json
 import re
 
 from openai import AsyncOpenAI
@@ -9,7 +10,9 @@ from por.config import Settings
 from por.data_platform.evidence import EvidenceRecord
 from por.models import THINKING_DISABLED, ModelMeter
 
-_CITATION = re.compile(r"[\[［【]((?:WEB|KB)-[^\]］】\r\n]+)[\]］】]", re.IGNORECASE)
+_CITATION = re.compile(
+    r"[\[［【]((?:WEB|KB|MCP)-[^\]］】\r\n]+)[\]］】]", re.IGNORECASE
+)
 _CITATION_DELIMITER = re.compile(r"[、,，;；/\s]+")
 _EVIDENCE_INDEX = re.compile(
     r"^ {0,3}#{1,6}[ \t]+证据索引[ \t]*#*[ \t]*$", re.MULTILINE
@@ -48,7 +51,9 @@ def cite_report(markdown: str, evidence: list[EvidenceRecord]) -> ReportArtifact
 
     body = _CITATION.sub(cite_group, body)
     citations = list(used)
-    if {records[ref].kind for ref in citations} != {"public_web", "synthetic_internal"}:
+    if not {"public_web", "synthetic_internal"} <= {
+        records[ref].kind for ref in citations
+    }:
         raise InvalidReport(
             "Report must cite public evidence and labeled synthetic material."
         )
@@ -72,11 +77,14 @@ async def generate_report(
     question: str,
     conclusion: str,
     evidence: list[EvidenceRecord],
+    specialists: list[dict],
     meter: ModelMeter,
 ) -> ReportArtifact:
-    evidence_text = "\n".join(
-        record.model_dump_json(exclude_none=True) for record in evidence
+    evidence_text = json.dumps(
+        [record.model_dump(mode="json", exclude_none=True) for record in evidence],
+        ensure_ascii=False,
     )
+    results = json.dumps(specialists, ensure_ascii=False)
     response = await meter.call(
         "report",
         lambda: client.chat.completions.create(
@@ -85,7 +93,7 @@ async def generate_report(
                 {"role": "system", "content": _REPORT_INSTRUCTIONS},
                 {
                     "role": "user",
-                    "content": f"研究任务\n{question}\n\nManager 结论\n{conclusion}\n\n证据记录\n{evidence_text}",
+                    "content": f"研究任务\n{question}\n\nManager 结论\n{conclusion}\n\n专业成果\n{results}\n\n证据记录\n{evidence_text}",
                 },
             ],
             temperature=settings.temperature,

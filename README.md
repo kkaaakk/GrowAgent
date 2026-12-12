@@ -1,6 +1,6 @@
 # Public Opinion Research V2
 
-阶段 02 使用 PostgreSQL 和 DBOS 单 Workflow 执行西贝舆情研究。FastAPI 异步受理请求。研究经过规划、按需澄清、Brief 审批、Manager 派工、研判综合和 Markdown 交付。
+FastAPI 异步受理舆情研究，由 PostgreSQL 与 DBOS 单 Workflow 持久执行规划、澄清、Brief 审批、Manager 派工和 Markdown 交付。阶段 03 在同一链路加入调用上下文、L1 证据回查、Run 预算和可配置工具。
 
 ## 本地运行
 
@@ -51,12 +51,30 @@ uv run --locked por show $run.id
 
 Run 查询、人工决定、报告和取消均按已认证 owner 授权。
 
+## Context Harness 和工具
+
+Manager 和每次 `as_tool()` 专业调用各有自己的 SDK 上下文、会话和调用记录。两类专业 Agent 共用本 Run 授权的证据索引。Manager 可以针对证据缺口再次委派同一角色，根据已有材料决定何时结束。SDK 负责会话历史和工具选择。
+
+证据存储按 Run 和证据 ID 保存完整证据。短结果直接完整返回，长结果提供带 `next_offset` 的预览。`read_evidence` 和 `read_research` 可以按需回查，每页最多 2,400 字符。Harness 合并本次调用已显示的字符范围，原文显示完整后收起对应的回查入口。回查由 Hooks 记录，独立于业务工具与搜索额度，受模型预算和 SDK 轮次约束。普通 LLM 报告直接读取完整专业成果和完整结构化证据。
+
+| 设置 | 默认值与用途 |
+| --- | --- |
+| `POR_L1_ENABLED` | `true`。设为 `false` 时内联同一批原文，便于与 L1 对照。 |
+| `POR_EVIDENCE_PREVIEW_CHARS`、`POR_RESEARCH_PREVIEW_CHARS` | 360 和 900 字符，分别用于证据预览、Manager 收到的专业成果预览。 |
+| `POR_MAX_MODEL_CALLS`、`POR_MAX_TOOL_CALLS`、`POR_MAX_SEARCH_CALLS` | 32、16、8。每次实际调用前在同一 Run 行锁下检查。 |
+| `POR_ENABLE_TAVILY` | `false`。启用后由网络 Agent 使用 Tavily，Worker 读取 `TAVILY_API_KEY`。 |
+| `POR_MCP_PLUGINS` | 默认空。可显式启用 `social-research`、`enterprise-research`，用逗号分隔。分别读取 `APIFY_TOKEN` 与 `QCC_API_KEY`。 |
+
+搜索是业务工具的子集，同时使用两项额度。公开与知识库回放、Tavily、企业信息查询和 Apify Actor 搜索计入搜索。Apify 轮询及数据集读取只使用业务工具次数。Manager 通过 `as_tool()` 委派专业 Agent 和内部证据、成果回查均独立于这两项额度。
+
+已启用的 MCP 插件仅对网络 Agent 装配。使用 SDK 的 Streamable HTTP 传输和 `FunctionTool` 转换，保留 Apify 原有的 Actor、运行查询和数据集白名单，限制单页数据集条数。企查查使用公司与风险查询入口，排除明确标注为写入的工具。
+
 ## 恢复与取消边界
 
 - 接收请求的业务写入与 DBOS 入队同事务提交。人工决定与 `send_in_transaction` 同事务提交，Workflow 在 `recv_async` 持久等待。`POR_INTERACTION_SECONDS` 控制等待期限，默认为 86400 秒，手工编辑沿用当前审批截止时间。
-- DBOSRunner 对 Manager 的模型调用做 Step 日志。每个专业 Agent 是一个原生 `as_tool()` 调用，应用对整个专业调用额外设一个 Step，保存其结果和证据 ID。Worker 重启时，已提交的专业结果直接重放，并从冻结样本恢复引用，未提交专业调用可重新执行。成稿与最终交付各有独立提交边界。
+- DBOSRunner 对 Manager 的模型调用做 Step 日志。每个专业 Agent 是一个原生 `as_tool()` 调用，应用对整个专业调用设一个 Step，保存已完成调用的标识。Worker 重启时，从调用记录与原文存储重放已提交成果及其引用。未提交的专业调用可重新执行。成稿与最终交付各有独立提交边界。
 - 取消与报告交付争用同一个 Run 行锁。取消先提交时拒绝新增调用，已准入调用在有限的模型请求超时内结算，Run 交付取消结果。报告先提交时，其已完成结果可继续读取。Worker 已停时，取消指令在恢复后处理。
-- `POR_TOKEN_LIMIT` 以实际已结算 Token 为阈值，达到阈值后拦截新增模型调用。进程中断时尚未收到回执的调用保留为未确认，已知 Usage 仍可查询。恢复未提交 Step 可能再次访问供应商。
+- `POR_TOKEN_LIMIT` 以实际已结算 Token 为阈值，达到阈值后拦截新增模型调用。Usage 分别显示在途和未确认回执。恢复开始时会把上一执行留下的在途回执归类为未确认，已知 Usage 仍可查询。Step 重放复用业务结果，未提交 Step 的真实重试另行入账。
 - 每个 Worker 的队列席位默认 4 个，可配置 `POR_WORKER_CONCURRENCY`。当前 DBOS 版本的人工等待占用席位。单实例故障恢复使用相同 executor ID 和相同应用版本。
 
 ## 核心文件
@@ -67,11 +85,12 @@ Run 查询、人工决定、报告和取消均按已认证 owner 授权。
 | `runs.py` | PostgreSQL 持久化、幂等受理、原生收发与查询、取消和物理调用回执 |
 | `workflow.py`、`brief.py` | 单 Workflow、文档化研究范围、澄清和版本化批准 |
 | `runtime.py`、`agents.py` | 规划、DBOSRunner 和原生专业 Agent 委派 |
-| `models.py`、`report.py` | 调用准入与实际 Usage、普通模型成稿和证据索引 |
-| `data_platform/evidence.py` | 阶段 01 证据契约及冻结案例回放 |
+| `harness.py`、`models.py` | 调用上下文、SDK Hooks、业务工具及模型物理计量 |
+| `tools.py`、`plugins.py` | 回放、分页、Tavily 和按角色装配的 SDK MCP 工具 |
+| `data_platform/evidence.py`、`report.py` | 统一证据原文、预览与定位，以及普通模型成稿 |
 
 西贝样本的研究窗口为 2025 年 9 月 10 日至 30 日。`WEB-xx` 记录收录的公开来源，`KB-xx` 记录标明合成属性的演练资料。[西贝样本及出处](src/por/data_platform/xibei-2025-09.json)
 
 ## 验证
 
-`uv run --locked pytest -q` 运行基础测试。设置 `POR_TEST_DATABASE_URL` 可执行聚焦的 PostgreSQL 实测。实测在指定服务器创建临时数据库，启动真实 DBOS Worker 进程，模型响应由固定夹具提供。覆盖事务入队、审批版本、审批中断、专业成果复用、报告阶段中断及取消与报告提交竞态。
+`uv run --locked pytest -q tests/test_research.py tests/test_tools.py` 运行基础与工具测试。设置 `POR_TEST_DATABASE_URL` 后，用 `uv run --locked pytest -q tests/test_durable_runtime.py -k long_evidence_and_isolated_specialists` 验证本次变更涉及的恢复边界。实测创建临时数据库并启动真实 Worker，用固定模型响应检验长证据回查、同角色再委派、调用隔离和报告全量输入。80 字符预览用于在功能测试中触发分页，性能对照使用默认预览尺寸和相同的长证据输入。

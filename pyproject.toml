@@ -1,0 +1,29 @@
+[project]
+name = "public-opinion-research-v2"
+version = "0.1.0"
+description = "A replayable enterprise public-opinion research service"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi==0.138.0",
+    "openai==3.31.0",
+    "openai-agents==0.24.0",
+    "pydantic==2.14.1",
+    "uvicorn==0.34.3",
+]
+
+[project.scripts]
+por = "por.cli:main"
+
+[dependency-groups]
+dev = ["httpx==0.28.1", "pytest>=8,<9", "ruff>=0.11,<1"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/por"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

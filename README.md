@@ -1,110 +1,187 @@
 # Public Opinion Research V2
 
-FastAPI 异步受理舆情研究，由 PostgreSQL 与 DBOS 单 Workflow 持久执行图片理解、规划、澄清、Brief 审批、Manager 派工和 Markdown 交付。支持 AI 修改 Brief、SSE 进度、主动取消和终态重试。[阶段 03.5 运行设计](docs/phase-03.5-runtime.md)
+Public Opinion Research 是一个基于 OpenAI Agents SDK 与 DBOS 的企业舆情多 Agent 深度研究系统。它把多源取证、自主研究、人工审批、可恢复执行和可溯源报告串成一个异步 Run。
 
-## 本地运行
+内置演练使用西贝预制菜事件的固定样本。公开证据保留来源，知识库 Agent 使用标注为合成资料的企业规程。真实网页检索和 MCP 来源可按需启用。[演练语料及来源](src/por/data_platform/xibei-2025-09.json)
 
-使用 Python 3.11 和 `uv` 安装依赖。以下命令启动一个独立的本机 PostgreSQL 实例。
+## 核心功能
+
+- 接收文本及多张图片，在规划前理解截图，并将识别内容作为用户材料。
+- 拟定研究计划，按需请求澄清，支持 Brief 手动编辑、AI 辅助修改和版本化审批。
+- 由 Manager 自主派工给公开证据与知识库两个专业 Agent，支持并行取证、复核和针对证据缺口再次派工。
+- 汇总证据和专业成果，由普通 LLM 生成带证据 ID、来源定位和索引的 Markdown 报告。
+- 异步提交和查询 Run，通过 SSE 查看进度并从上次事件位置重连。
+- 支持 Worker 故障恢复、用户主动取消，以及失败或取消后的续跑。
+
+## 架构与关键设计
+
+```mermaid
+flowchart TD
+    Client["CLI / HTTP 客户端"] --> API["FastAPI · Run 命令与查询"]
+    API -->|事务入队| Queue["DBOS 持久化队列"]
+    API -->|查询状态与 SSE 事件| DB[("PostgreSQL · Run、证据、事件与 Usage")]
+    Queue --> Intake
+    subgraph Worker["Worker · 单 Workflow"]
+        Intake["图片理解与规划"] --> Review["澄清与 Brief 审批"]
+        Review --> Manager["Manager · DBOSRunner"]
+        Manager --> Report["普通 LLM 成稿与事务交付"]
+    end
+    Manager -->|as_tool| Public["公开证据 Agent · 回放、Tavily、可选 MCP"]
+    Manager -->|as_tool| Knowledge["知识库 Agent · 合成规程回放"]
+    Manager -.-> Harness["Context Harness · 上下文、L1 与 Hooks"]
+    Public --> Harness
+    Knowledge --> Harness
+    Harness --> DB
+    DB -->|完整证据与专业成果| Report
+    Report -->|报告与终态| DB
+```
+
+1. **多 Agent 协同。** Manager 将专业 Agent 作为 SDK 原生 `as_tool()` 调用。每次派工有独立上下文，同一 Run 内可以分享证据引用。Manager 可以在证据不足时再次委派同一角色。[Agent 装配](src/por/agents.py)
+2. **持久化执行。** 请求和 DBOS 入队同事务提交。单 Workflow 为图片理解、规划、AI 修订、专业调用与报告等阶段保存检查点。Worker 恢复时重放已提交的步骤。[Workflow](src/por/workflow.py)
+3. **Agent Context Harness。** L1 将完整工具结果保存到 PostgreSQL，给模型返回短结果或带证据 ID 的预览。Agent 可按授权分页回查证据，Manager 也可读取已提交的专业成果。SDK Hooks 记录调用状态，报告阶段读取完整证据和完整专业成果。[Harness](src/por/harness.py)
+4. **运行治理。** 在 Run 行锁下原子校验模型、业务工具与搜索次数。物理调用回执记录已结算的 Token 与未确认用量。角色工具清单承接回放、可选 Tavily 及 Apify、企查查 MCP 插件。[预算与持久化](src/por/runs.py) · [MCP 装配](src/por/plugins.py)
+5. **任务交互与恢复。** 人工命令按版本和截止时间接收。SSE 从同库事件表读取进度。取消与报告交付共用 Run 行锁，终态重试由应用选择安全切点，调用 DBOS 原生 rewind 并复位业务现态。重试沿用 Run ID 和累计预算。[恢复与 SSE 设计](docs/phase-03.5-runtime.md)
+
+## 技术栈
+
+| 层级 | 技术 |
+| --- | --- |
+| 服务与工具链 | Python 3.11+、FastAPI、Uvicorn、HTTPX、uv |
+| Agent 与模型 | OpenAI Agents SDK 0.24.0、OpenAI Python 客户端、兼容 Chat Completions 的 DeepSeek 或火山方舟模型 |
+| 执行与存储 | DBOS 3.3.0、DBOSRunner、PostgreSQL、SQLAlchemy、psycopg |
+| 输入与数据来源 | Pillow、Tavily API、MCP Streamable HTTP |
+| 验证 | pytest、Ruff |
+
+## 快速启动
+
+### 安装依赖和数据库
+
+在仓库根目录使用 PowerShell，准备 Python 3.11+、uv 和 Docker。启动数据库后，等 `pg_isready` 报告可连接再启动服务。
 
 ```powershell
 uv sync --locked
 docker run --rm --detach --name por-v2-postgres `
   -e POSTGRES_USER=por -e POSTGRES_PASSWORD=por-local-dev -e POSTGRES_DB=por_v2 `
   -p 127.0.0.1:55482:5432 postgres:17.6
+docker exec por-v2-postgres pg_isready -U por -d por_v2
+```
+
+### 启动 Worker 和 API
+
+在 Worker 和 API 两个终端设置相同的数据库地址。以下凭据用于本机演练。
+
+```powershell
 $env:POR_DATABASE_URL = 'postgresql+psycopg://por:por-local-dev@127.0.0.1:55482/por_v2'
 ```
 
-Worker 从进程环境读取模型凭据。默认 `POR_PROVIDER=deepseek` 读取 `DEEPSEEK_API_KEY`，模型为 `deepseek-flash`。`POR_PROVIDER=volcengine` 读取 `ARK_API_KEY`，模型默认 `doubao-seed-2-0-mini-260428`。`POR_MODEL` 可覆盖供应商的默认模型名。图片理解默认使用研究模型，可通过 `POR_VISION_MODEL` 选择视觉模型。跨供应商时同时设置 `POR_VISION_PROVIDER`，并给 Worker 提供该供应商的凭据。提交时保存本次 Run 的配置和案例版本。
-
-在 Worker 终端配置数据库与模型凭据后启动。Worker 启动时创建 V2 应用及 DBOS 所需的数据库对象。重启本机这一个 Worker 时使用相同的 executor ID。
+先在 Worker 终端设置 `ARK_API_KEY` 再启动。重启同一个 Worker 时复用 executor ID。
 
 ```powershell
 uv run --locked por worker --executor-id por-local
 ```
 
-在 API 终端使用相同的数据库地址，并设置提交采用的模型配置。`POR_API_TOKENS` 是 owner 到独立 bearer token 的 JSON 映射。以下 token 仅用于本机示例。
+在 API 终端设置模型和 owner token。`POR_API_TOKENS` 是 owner 到 bearer token 的 JSON 映射。
 
 ```powershell
+$env:POR_PROVIDER = 'volcengine'
+$env:POR_MODEL = 'doubao-seed-2-0-mini-260428'
 $env:POR_API_TOKENS = '{"local":"local-development-token"}'
 uv run --locked uvicorn por.api:app --host 127.0.0.1 --port 8000
 ```
 
-CLI 使用 `POR_API_TOKEN` 访问同一 API，地址可由 `POR_API_URL` 配置。提交后可轮询 `por show`。处于人工等待时，从 `pending.version` 读取当前版本。
+切换到 DeepSeek 时，API 端设置 `POR_PROVIDER=deepseek` 与对应的 `POR_MODEL`，Worker 读取 `DEEPSEEK_API_KEY`。图片理解默认沿用研究模型，可用 `POR_VISION_MODEL` 指定视觉模型。跨供应商时同时设置 `POR_VISION_PROVIDER`，并在 Worker 配置对应密钥。
+
+默认使用固定样本。API 端设置 `POR_ENABLE_TAVILY=true` 可启用真实网页检索，Worker 读取 `TAVILY_API_KEY`。`POR_MCP_PLUGINS=social-research,enterprise-research` 启用 Apify 与企查查，Worker 分别读取 `APIFY_TOKEN` 和 `QCC_API_KEY`。[工具与预算配置](src/por/config.py)
+
+### CLI 演练
 
 ```powershell
 $env:POR_API_TOKEN = 'local-development-token'
-$run = uv run --locked por run --key xibei-review-01 --focus '核对关键时间点与消费者知情权' | ConvertFrom-Json
-uv run --locked por show $run.id
+$cliRun = uv run --locked por run --key xibei-cli-01 --focus '核对关键时间点与消费者知情权' | ConvertFrom-Json
+uv run --locked por show $cliRun.id
 ```
 
-- `por clarify RUN_ID VERSION --answer 'QUESTION_ID=ANSWER'` 提交文本澄清。`--skip` 使用现有信息继续规划。
-- `por approve RUN_ID VERSION` 批准当前 Brief。`--reject` 驳回，`--edit-file PATH` 提交新版本并继续等待审批。
-- `por approve RUN_ID VERSION --revise '增加消费者知情权核对'` 请求 AI 修改。成功后刷新 `pending.version` 再审批，每次 Run 最多成功修改三次。
-- `por run --key screenshot-01 --focus '核对上传声明' --image capture.png --image news.jpg` 提交文字和图片。
-- `por cancel RUN_ID` 请求取消。`por retry RUN_ID --key retry-01` 对失败或取消的 Run 请求恢复，响应丢失时复用同一个键。完成后 `por report RUN_ID` 读取已提交的 Markdown。
+CLI 默认连接 `http://127.0.0.1:8000`，可用 `POR_API_URL` 覆盖。提交支持重复使用 `--image` 添加图片。等待人工交互时，`por clarify` 和 `por approve` 使用当前 `pending.version`。`por approve` 的 `--edit-file`、`--revise` 和 `--reject` 分别执行编辑、AI 修改和驳回。完成后用 `por report` 读取 Markdown。
 
-SSE 可以在提交后订阅。重连时用最近收到的 `id` 作为 `Last-Event-ID`。
+### HTTP 研究请求与交互
+
+下面的请求可独立运行。工作目录有 `capture.png` 时随文本提交该图。API 支持 PNG、JPEG、WebP，最多四张，每张 4 MiB，合计 8 MiB。
 
 ```powershell
-curl.exe -N -H "Authorization: Bearer $env:POR_API_TOKEN" "http://127.0.0.1:8000/runs/$($run.id)/events"
+$api = 'http://127.0.0.1:8000'
+$env:POR_API_TOKEN = 'local-development-token'
+$headers = @{ Authorization = "Bearer $env:POR_API_TOKEN" }
+$payload = @{ case_id = 'xibei-2025-09'; focus = '核对事件时点和消费者知情权，标明用户材料来源。' }
+if (Test-Path -LiteralPath '.\capture.png' -PathType Leaf) {
+    $file = Get-Item -LiteralPath '.\capture.png'
+    $payload.images = @(@{
+        name = $file.Name
+        media_type = 'image/png'
+        data = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName))
+    })
+}
+$run = Invoke-RestMethod -Method Post -Uri "$api/runs" `
+    -Headers ($headers + @{ 'Idempotency-Key' = 'xibei-http-01' }) `
+    -ContentType 'application/json; charset=utf-8' -Body ($payload | ConvertTo-Json -Depth 5 -Compress)
+$runUrl = "$api/runs/$($run.id)"
+Invoke-RestMethod -Uri $runUrl -Headers $headers
 ```
 
-| API | 合同 |
-| --- | --- |
-| `POST /runs` | 带 `Idempotency-Key` 提交，返回 `202` 与 Run 位置。同 owner 同键同请求复用 Run。可选 `images` 中每项含 `name`、`media_type`、`data`，数据为纯 base64。 |
-| `GET /runs/{id}` | 查询状态、待决版本、批准后的 Brief、研究结果、报告、耗时和 Usage。 |
-| `GET /runs/{id}/images/{position}` | 按从 0 开始的位置读取原始上传，Run 详情只返回图片元数据和识别结果。 |
-| `GET /runs/{id}/events` | SSE。事件携带递增 `id` 和尝试 `generation`，支持 `Last-Event-ID`。 |
-| `POST /runs/{id}/clarification`、`/approval` | 提交当前版本的人工决定。AI 修改发送 `{"version":1,"decision":"revise","feedback":"…"}`。旧版本、过期或已接收版本返回 `409`。 |
-| `POST /runs/{id}/cancel` | 持久记录取消意图。 |
-| `POST /runs/{id}/retry` | 带 `Idempotency-Key` 提交，返回 `202`。应用选择安全恢复切点，并继续使用同一个 Run ID。 |
-| `GET /runs/{id}/report` | 返回已提交 Markdown。报告尚未交付时返回 `409`。 |
+`POST /runs` 返回 `202`。同 owner、同幂等键、同请求会返回已有 Run，内容变更时使用新键。遇到 `awaiting_clarification`，将当前 `version` 与问题 ID 到答案的 `answers` 映射发至 `/clarification`。跳过时提交当前 `version` 和 `skip: true`。
 
-Run 查询、人工决定、报告、图片、事件、取消和重试均按已认证 owner 授权。图片支持 PNG、JPEG、WebP，最多四张，每张 4 MiB，合计 8 MiB，并校验解码和像素上限。图片内容保留为用户材料，外部研究证据保持独立。
+Run 进入 `awaiting_approval` 后，按当前版本批准 Brief。若要先请求 AI 修改，发送 `decision=revise` 和 `feedback`，再用修改后刷新出的 `pending.version` 批准。每个 Run 支持三次成功的 AI 修改。
 
-## Context Harness 和工具
+```powershell
+$state = Invoke-RestMethod -Uri $runUrl -Headers $headers
+$decision = @{ version = $state.pending.version; decision = 'approve' }
+Invoke-RestMethod -Method Post -Uri "$runUrl/approval" -Headers $headers `
+    -ContentType 'application/json; charset=utf-8' -Body ($decision | ConvertTo-Json -Compress)
+```
 
-Manager 和每次 `as_tool()` 专业调用各有自己的 SDK 上下文、会话和调用记录。两类专业 Agent 共用本 Run 授权的证据索引。Manager 可以针对证据缺口再次委派同一角色，根据已有材料决定何时结束。SDK 负责会话历史和工具选择。
+通过 SSE 查看研究进度。重连时增加 `Last-Event-ID` 请求头，值为客户端已收到的最后一个事件 ID。
 
-证据存储按 Run 和证据 ID 保存完整证据。短结果直接完整返回，长结果提供带 `next_offset` 的预览。`read_evidence` 和 `read_research` 可以按需回查，每页最多 2,400 字符。Harness 合并本次调用已显示的字符范围，原文显示完整后收起对应的回查入口。回查由 Hooks 记录，独立于业务工具与搜索额度，受模型预算和 SDK 轮次约束。普通 LLM 报告直接读取完整专业成果和完整结构化证据。
+```powershell
+curl.exe -N -H "Authorization: Bearer $env:POR_API_TOKEN" "$runUrl/events"
+# 断线后输入已收到的末条事件 ID，再发起订阅
+$lastEventId = Read-Host '最后收到的事件 ID'
+curl.exe -N -H "Authorization: Bearer $env:POR_API_TOKEN" -H "Last-Event-ID: $lastEventId" "$runUrl/events"
+```
 
-| 设置 | 默认值与用途 |
-| --- | --- |
-| `POR_L1_ENABLED` | `true`。设为 `false` 时内联同一批原文，便于与 L1 对照。 |
-| `POR_EVIDENCE_PREVIEW_CHARS`、`POR_RESEARCH_PREVIEW_CHARS` | 360 和 900 字符，分别用于证据预览、Manager 收到的专业成果预览。 |
-| `POR_MAX_MODEL_CALLS`、`POR_MAX_TOOL_CALLS`、`POR_MAX_SEARCH_CALLS` | 32、16、8。每次实际调用前在同一 Run 行锁下检查。 |
-| `POR_ENABLE_TAVILY` | `false`。启用后由网络 Agent 使用 Tavily，Worker 读取 `TAVILY_API_KEY`。 |
-| `POR_MCP_PLUGINS` | 默认空。可显式启用 `social-research`、`enterprise-research`，用逗号分隔。分别读取 `APIFY_TOKEN` 与 `QCC_API_KEY`。 |
+运行期间可请求取消。等业务状态和 DBOS 原生状态均到达可重试终态后，再提交重试。相同重试意图复用同一个幂等键。交付后可从 `/report` 读取 Markdown。
 
-搜索是业务工具的子集，同时使用两项额度。公开与知识库回放、Tavily、企业信息查询和 Apify Actor 搜索计入搜索。Apify 轮询及数据集读取只使用业务工具次数。Manager 通过 `as_tool()` 委派专业 Agent 和内部证据、成果回查均独立于这两项额度。
+```powershell
+Invoke-RestMethod -Method Post -Uri "$runUrl/cancel" -Headers $headers
+# 状态查询确认失败或取消后发起重试
+Invoke-RestMethod -Method Post -Uri "$runUrl/retry" `
+    -Headers ($headers + @{ 'Idempotency-Key' = 'xibei-retry-01' })
+# 完成交付后读取报告
+Invoke-RestMethod -Uri "$runUrl/report" -Headers $headers
+```
 
-已启用的 MCP 插件仅对网络 Agent 装配。使用 SDK 的 Streamable HTTP 传输和 `FunctionTool` 转换，保留 Apify 原有的 Actor、运行查询和数据集白名单，限制单页数据集条数。企查查使用公司与风险查询入口，排除明确标注为写入的工具。
+## 实验与测试
 
-## 恢复与取消边界
+以下是 V2 阶段验收记录。真实调用使用方舟 `doubao-seed-2-0-mini-260428` 和西贝固定样本。恢复、并发与取消合同由可控模型响应配合真实 Worker 和独立 PostgreSQL 验证。
 
-- 接收请求的业务写入与 DBOS 入队同事务提交。人工决定与 `send_in_transaction` 同事务提交，Workflow 在 `recv_async` 持久等待。`POR_INTERACTION_SECONDS` 控制等待期限，默认为 86400 秒，同一次执行的手工编辑与 AI 修改沿用当前审批截止时间。
-- DBOSRunner 对 Manager 的模型调用做 Step 日志。每个专业 Agent 是一个原生 `as_tool()` 调用，应用对整个专业调用设一个 Step，保存已完成调用的标识。Worker 重启时，从调用记录与原文存储重放已提交成果及其引用。未提交的专业调用可重新执行。成稿与最终交付各有独立提交边界。
-- 取消与报告交付争用同一个 Run 行锁。取消先提交时拒绝新增调用，已准入调用在有限的模型请求超时内结算，Run 交付取消结果。报告先提交时，其已完成结果可继续读取。Worker 已停时，取消指令在恢复后处理。
-- `POR_TOKEN_LIMIT` 以实际已结算 Token 为阈值，达到阈值后拦截新增模型调用。Usage 分别显示在途和未确认回执。恢复开始时会把上一执行留下的在途回执归类为未确认，已知 Usage 仍可查询。Step 重放复用业务结果，未提交 Step 的真实重试另行入账。
-- 每个 Worker 的队列席位默认 4 个，可配置 `POR_WORKER_CONCURRENCY`。当前 DBOS 版本的人工等待占用席位。单实例故障恢复使用相同 executor ID 和相同应用版本。
-- SSE 在读完当前终态事件后结束。断开连接只结束订阅。Worker 中断且 DBOS 仍可恢复时，客户端继续收到心跳。重试的事件使用新 `generation`，旧终态保留在历史中。
-- 手动重试使用 DBOS 3.3.0 原生 rewind，复用安全日志前缀及其业务成果。`retry_pending` 表示重试意图已提交。若遇到临时错误，复用同一 `Idempotency-Key` 完成协调。每次实际外部调用继续计入同一 Run 的累计账本。
+| 验收 | 真实模型记录 | 可控测试范围 |
+| --- | --- | --- |
+| [阶段 01](https://github.com/kkaaakk/public_opinion_research_v2/pull/1) | 24.045 秒，7 次调用，9,849 Token，7 条引用 | 研究、CLI、API、引用和 Usage |
+| [阶段 02](https://github.com/kkaaakk/public_opinion_research_v2/pull/2) | 37.401 秒，9 次调用，15,250 Token，7 条引用 | 异步提交、人工审批、取消竞态与 Worker 重启复用 |
+| [阶段 03](https://github.com/kkaaakk/public_opinion_research_v2/pull/3) | 同一份长证据上的 L1 固定调用和端到端对照 | 上下文隔离、分页、重复委派、恢复与全量报告输入 |
+| [阶段 03.5](https://github.com/kkaaakk/public_opinion_research_v2/pull/4) | 33.916 秒，14 次调用，24,142 Token，5 条引用，完成图片识别和 Brief v1 到 v2 的修订审批 | 13 项基础测试、7 项聚焦 PostgreSQL 测试，覆盖 SSE 重连、取消和 rewind 一致性 |
 
-## 核心文件
+阶段 03 的固定调用对照中，两组各有 3 次实际模型调用。开启 L1 后累计输入从 9,660 降至 6,775 Token，两组峰值均为 4,896 Token。自主端到端对照的两组都保留了相同的 7 条证据。关闭组公开检索四次，开启组公开检索一次并进行了八次回查，累计输入由 25,859 增至 43,131 Token。阶段 01、02、03.5 的耗时为各自成功 Run 的单次记录，流程所含阶段各有差异。[阶段 03 对照条件](https://github.com/kkaaakk/public_opinion_research_v2/pull/3)
 
-| 文件 | 职责 |
-| --- | --- |
-| `api.py`、`cli.py` | owner 认证、HTTP 命令与查询、CLI 调试和 Worker 启动 |
-| `runs.py` | PostgreSQL 持久化、幂等受理、原生收发与查询、取消和物理调用回执 |
-| `workflow.py`、`brief.py` | 单 Workflow、文档化研究范围、澄清和版本化批准 |
-| `runtime.py`、`agents.py` | 图片理解、规划、Brief 修改、DBOSRunner 和原生专业 Agent 委派 |
-| `images.py`、`events.py`、`retry.py` | 上传校验、持久事件、业务切点和原生 rewind 协调 |
-| `harness.py`、`models.py` | 调用上下文、SDK Hooks、业务工具及模型物理计量 |
-| `tools.py`、`plugins.py` | 回放、分页、Tavily 和按角色装配的 SDK MCP 工具 |
-| `data_platform/evidence.py`、`report.py` | 统一证据原文、预览与定位，以及普通模型成稿 |
+```powershell
+uv run --locked pytest -q tests/test_research.py tests/test_tools.py
+$env:POR_TEST_DATABASE_URL = $env:POR_DATABASE_URL
+uv run --locked pytest -q tests/test_durable_runtime.py -k 'phase035 or cancellation_fences or long_evidence_and_isolated_specialists'
+```
 
-西贝样本的研究窗口为 2025 年 9 月 10 日至 30 日。`WEB-xx` 记录收录的公开来源，`KB-xx` 记录标明合成属性的演练资料。[西贝样本及出处](src/por/data_platform/xibei-2025-09.json)
+PostgreSQL 测试使用可创建临时数据库的测试账号，并启动真实 Worker 进程。
 
-## 验证
+## 后续建设方向
 
-`uv run --locked pytest -q tests/test_research.py tests/test_tools.py` 运行基础与工具测试。设置 `POR_TEST_DATABASE_URL` 后，用 `uv run --locked pytest -q tests/test_durable_runtime.py -k 'phase035 or cancellation_fences or long_evidence_and_isolated_specialists'` 验证本轮 PostgreSQL 边界及长证据恢复回归。实测创建独立测试数据库，启动真实 Worker。SSE 测试通过本机 HTTP 连接验证断线和重连。
+- 数据中台与完整知识库检索能力。
+- 舆情垂直业务 Skills。
+- Agent 评测中台。
+- 基于评测优化研究质量和执行效率。

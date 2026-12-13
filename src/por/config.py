@@ -23,6 +23,8 @@ class Settings(BaseModel):
 
     provider: Provider
     model: str
+    vision_provider: Provider | None = None
+    vision_model: str | None = None
     settled_token_limit: PositiveInt | None = None
     max_model_calls: PositiveInt = 32
     max_tool_calls: PositiveInt = 16
@@ -52,6 +54,14 @@ class Settings(BaseModel):
         provider = os.environ.get("POR_PROVIDER", "").strip() or "deepseek"
         if provider not in _DEFAULT_MODELS:
             raise ConfigurationError("POR_PROVIDER must be deepseek or volcengine.")
+        vision_provider = os.environ.get("POR_VISION_PROVIDER", "").strip() or None
+        vision_model = os.environ.get("POR_VISION_MODEL", "").strip() or None
+        if vision_provider is not None and (
+            vision_provider not in _DEFAULT_MODELS or not vision_model
+        ):
+            raise ConfigurationError(
+                "POR_VISION_PROVIDER requires a supported provider and POR_VISION_MODEL."
+            )
         configured = os.environ.get("POR_MCP_PLUGINS", "").strip()
         plugins = (
             tuple(item.strip() for item in configured.split(",")) if configured else ()
@@ -69,6 +79,8 @@ class Settings(BaseModel):
         return cls(
             provider=provider,
             model=os.environ.get("POR_MODEL", "").strip() or _DEFAULT_MODELS[provider],
+            vision_provider=vision_provider,
+            vision_model=vision_model,
             settled_token_limit=positive_env("POR_TOKEN_LIMIT"),
             max_model_calls=positive_env("POR_MAX_MODEL_CALLS", 32),
             max_tool_calls=positive_env("POR_MAX_TOOL_CALLS", 16),

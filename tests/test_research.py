@@ -1,15 +1,19 @@
+import base64
 import json
+from io import BytesIO
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from pydantic import ValidationError
 
 from por.api import app
-from por.brief import Approval, Clarification, PlanDecision
+from por.brief import Approval, Clarification, PlanDecision, ResearchRequest
 from por.cli import main
 from por.data_platform.evidence import load_case
+from por.images import ImageInput, InvalidImage, validate_images
 from por.report import InvalidReport, cite_report
 
 
@@ -42,6 +46,35 @@ def test_brief_contract_rejects_mixed_decisions():
         Approval(version=1, decision="approve", brief_md="越过重新审批")
     with pytest.raises(ValidationError):
         Clarification(version=1, skip=True, answers={"scope": "核对回应"})
+    with pytest.raises(ValidationError):
+        Approval(version=1, decision="revise", brief_md="人工编辑", feedback="AI 修改")
+    assert (
+        Approval(version=1, decision="revise", feedback="修正范围").feedback
+        == "修正范围"
+    )
+
+
+def test_image_metadata_and_validation(monkeypatch):
+    stream = BytesIO()
+    Image.new("RGB", (8, 8), "white").save(stream, "PNG")
+    content = stream.getvalue()
+    blob = ImageInput(
+        name="../capture.png",
+        media_type="image/png",
+        data=base64.b64encode(content).decode(),
+    )
+    (upload,) = validate_images([blob])
+    assert upload.content == content and upload.metadata["name"] == "capture.png"
+    assert len(upload.metadata["sha256"]) == 64 and "data" not in upload.metadata
+    with pytest.raises(InvalidImage):
+        validate_images([blob.model_copy(update={"media_type": "image/jpeg"})])
+    with pytest.raises(InvalidImage):
+        validate_images([blob.model_copy(update={"data": "!bad!"})])
+    with pytest.raises(ValidationError):
+        ResearchRequest(images=[blob] * 5)
+    monkeypatch.setattr("por.images.MAX_IMAGES_BYTES", len(content))
+    with pytest.raises(InvalidImage, match="byte limit"):
+        validate_images([blob, blob])
 
 
 def test_api_requires_bearer_and_idempotency_key_before_submission(monkeypatch):

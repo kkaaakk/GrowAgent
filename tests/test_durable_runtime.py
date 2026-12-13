@@ -1,22 +1,30 @@
 """Focused PostgreSQL contracts exercised through HTTP commands and real worker processes."""
 
+import base64
 import json
 import os
+import socket
 import subprocess
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
 from uuid import uuid4
 
+import httpx
 import pytest
+import uvicorn
+from dbos import error as dbos_error
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
+from por import retry as retry_module
 from por import runs
 from por.api import app
 
@@ -28,8 +36,10 @@ ALICE = {"Authorization": "Bearer local-alice-test-token"}
 BOB = {"Authorization": "Bearer local-bobby-test-token"}
 _WORKER = """
 import os, sys
+from pathlib import Path
+from time import sleep
 from openai import AsyncOpenAI
-from por import runtime
+from por import runs, runtime
 from por.data_platform.evidence import load_case
 from por.workflow import run_worker
 runtime.model_client = lambda settings: AsyncOpenAI(
@@ -42,6 +52,24 @@ if os.environ.get('POR_TEST_LONG_REPLAY') == 'yes':
         long = first.model_copy(update={'text': first.text + '｜测试长文｜' * 320 + 'PAGE-TAIL-VERIFIED'})
         return case.model_copy(update={'evidence': (long, *rest)})
     runtime.load_case = long_case
+barriers = Path(os.environ['POR_TEST_CHECKPOINT_DIR'])
+def pause(name):
+    flag, entered = barriers / f'pause-{name}', barriers / f'entered-{name}'
+    if flag.exists() and not entered.exists():
+        entered.touch()
+        while flag.exists():
+            sleep(0.05)
+store_image_context = runs.store_image_context
+open_interaction = runs.open_interaction
+def gated_image(*args):
+    pause('image')
+    return store_image_context(*args)
+def gated_approval(db, run_id, kind, values, *args):
+    if values.get('updated_by') == 'ai':
+        pause('revision')
+    return open_interaction(db, run_id, kind, values, *args)
+runs.store_image_context = gated_image
+runs.open_interaction = gated_approval
 run_worker('phase02-test-worker')
 """
 
@@ -64,6 +92,10 @@ class ReplayProvider:
         self.report_inputs = []
         self.omit_usage = None
         self.truncate_report = False
+        self.fail_component = None
+        self.image_requests = []
+        self.plan_questions = []
+        self.revision_inputs = []
 
     def block(self, component):
         self.gate = Gate(component)
@@ -78,6 +110,7 @@ class ReplayProvider:
         if "你负责规划企业舆情研究" in system:
             component = "plan"
             prompt = json.loads(payload["messages"][-1]["content"])
+            self.plan_questions.append(prompt["question"])
             ask = (
                 "澄清合同" in prompt["question"]
                 and prompt["may_ask"]
@@ -96,6 +129,31 @@ class ReplayProvider:
                     "brief_md": "# Brief\n核对西贝事件的公开时间线与合成响应措施。",
                 },
                 ensure_ascii=False,
+            )
+        elif "根据反馈修改企业舆情研究 Brief" in system:
+            component = "brief_revision"
+            revision = json.loads(payload["messages"][-1]["content"])
+            self.revision_inputs.append(revision)
+            content = json.dumps(
+                {
+                    "brief_md": revision["current_brief"]
+                    + "\n- AI 修订："
+                    + revision["feedback"]
+                },
+                ensure_ascii=False,
+            )
+        elif "识别用户提供的图片" in system:
+            component = "vision"
+            material = payload["messages"][-1]["content"]
+            self.image_requests.append(
+                [
+                    entry["image_url"]["url"]
+                    for entry in material
+                    if entry["type"] == "image_url"
+                ]
+            )
+            content = (
+                "图片识别测试标记 STAGE035。用户上传的合成截图，日期为 2025-09-17。"
             )
         elif "你负责企业突发舆情研究" in system:
             component = "manager_final" if has_tool else "manager_dispatch"
@@ -172,6 +230,14 @@ class ReplayProvider:
                 gate = None
         if gate:
             assert gate.release.wait(25), f"test did not release {component}"
+        if component == self.fail_component:
+            return {
+                "_status": 502,
+                "error": {
+                    "message": "fixture provider failure",
+                    "type": "server_error",
+                },
+            }
         message = {"role": "assistant", "content": content}
         if functions:
             message["tool_calls"] = [
@@ -367,6 +433,7 @@ def system(monkeypatch, tmp_path, request):
         connection.execute(text(f'CREATE DATABASE "{name}"'))
     url = original.set(database=name).render_as_string(hide_password=False)
     monkeypatch.setenv("POR_DATABASE_URL", url)
+    monkeypatch.setenv("POR_TEST_CHECKPOINT_DIR", str(tmp_path))
     monkeypatch.setenv("POR_PROVIDER", "deepseek")
     monkeypatch.delenv("POR_MODEL", raising=False)
     monkeypatch.delenv("POR_TOKEN_LIMIT", raising=False)
@@ -396,9 +463,11 @@ def system(monkeypatch, tmp_path, request):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            result = json.dumps(provider.reply(payload), ensure_ascii=False).encode()
+            received = provider.reply(payload)
+            status = received.pop("_status", 200)
+            result = json.dumps(received, ensure_ascii=False).encode()
             try:
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(result)))
                 self.end_headers()
@@ -462,6 +531,54 @@ def decide(http, run_id, version, decision="approve", **kwargs):
         headers=ALICE,
         json={"version": version, "decision": decision, **kwargs},
     )
+
+
+def retry(http, run_id, key, owner=ALICE):
+    return http.post(f"/runs/{run_id}/retry", headers={**owner, "Idempotency-Key": key})
+
+
+def native_terminal(http, run_id):
+    def probe():
+        record = read(http, run_id)
+        return record if record["native_status"] in runs.NATIVE_TERMINAL else None
+
+    return eventually(probe)
+
+
+def event_frames(lines):
+    frame = {}
+    for line in lines:
+        if not line:
+            if frame:
+                yield frame
+                frame = {}
+        elif line.startswith("id: "):
+            frame["id"] = int(line[4:])
+        elif line.startswith("event: "):
+            frame["name"] = line[7:]
+        elif line.startswith("data: "):
+            frame["data"] = json.loads(line[6:])
+
+
+@pytest.fixture
+def live_http():
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    config = uvicorn.Config(
+        app, lifespan="off", ws="none", log_level="error", access_log=False
+    )
+    server = uvicorn.Server(config)
+    serving = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+    serving.start()
+    try:
+        eventually(lambda: server.started)
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=12) as client:
+            yield client
+    finally:
+        server.should_exit = True
+        serving.join(timeout=8)
+        listener.close()
 
 
 def test_async_idempotency_owner_clarification_and_versioned_approval(
@@ -626,6 +743,11 @@ def test_cancellation_fences_new_work_and_wins_before_report_commit(system):
         finished["usage"]["calls_started"] == finished["usage"]["calls_returned"] == 8
     )
     assert http.get(f"/runs/{run_id}/report", headers=ALICE).status_code == 409
+    native_terminal(http, run_id)
+    assert retry(http, run_id, "p35-retry-delivery").status_code == 202
+    delivered = wait_for(http, run_id, "completed")
+    assert delivered["generation"] == 1 and delivered["usage"]["calls_started"] == 8
+    assert provider.calls["report"] == 1
 
     waiting = submit(http, "cancel-wait")["id"]
     wait_for(http, waiting, "awaiting_approval")
@@ -830,3 +952,275 @@ def test_phase03_token_threshold_missing_usage_and_truncated_report(
         and failed["usage"]["complete"] is False
     )
     assert failed["usage"]["total_tokens"] == 140
+
+
+def test_phase035_vision_and_ai_brief_checkpoints_survive_worker_loss(system, tmp_path):
+    http, provider, worker = system
+    (tmp_path / "pause-image").touch()
+    (tmp_path / "pause-revision").touch()
+    data = BytesIO()
+    Image.new("RGB", (20, 16), "white").save(data, "PNG")
+    content = data.getvalue()
+    image = {
+        "name": "test.png",
+        "media_type": "image/png",
+        "data": base64.b64encode(content).decode(),
+    }
+    response = http.post(
+        "/runs",
+        headers={**ALICE, "Idempotency-Key": "p35-image"},
+        json={"images": [image, image]},
+    )
+    assert response.status_code == 202, response.text
+    run_id = response.json()["id"]
+    assert "data" not in response.json()["request"]["images"][0]
+    assert http.get(f"/runs/{run_id}/images/1", headers=ALICE).content == content
+    assert http.get(f"/runs/{run_id}/images/1", headers=BOB).status_code == 404
+    eventually(lambda: (tmp_path / "entered-image").exists())
+    assert any(
+        step["function_name"] == "por.understand_images" and not step.get("error")
+        for step in runs.client().list_workflow_steps(run_id)
+    )
+    worker.kill()
+    worker.start()
+    initial = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert provider.calls["vision"] == 1 and "STAGE035" in provider.plan_questions[0]
+    assert len(provider.image_requests[0]) == 2 and provider.image_requests[0][
+        0
+    ].startswith("data:image/png;base64,")
+
+    assert (
+        decide(
+            http, run_id, initial["version"], "revise", feedback="核对截图日期"
+        ).status_code
+        == 202
+    )
+    eventually(lambda: (tmp_path / "entered-revision").exists())
+    assert any(
+        step["function_name"] == "por.revise_brief" and not step.get("error")
+        for step in runs.client().list_workflow_steps(run_id)
+    )
+    worker.kill()
+    worker.start()
+    pending = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert (
+        pending["version"] > initial["version"]
+        and pending["expires_at"] == initial["expires_at"]
+    )
+    assert "AI 修订：核对截图日期" in pending["brief_md"]
+    assert (
+        "STAGE035" in provider.revision_inputs[0]["question"]
+        and provider.calls["brief_revision"] == 1
+    )
+    assert decide(http, run_id, initial["version"]).status_code == 409
+    for index in range(2):
+        version = pending["version"]
+        assert (
+            decide(
+                http, run_id, version, "revise", feedback=f"补充范围 {index}"
+            ).status_code
+            == 202
+        )
+        pending = eventually(
+            lambda: (
+                item
+                if (item := read(http, run_id)["pending"]) and item["version"] > version
+                else None
+            )
+        )
+    assert pending["ai_edits_remaining"] == 0
+    assert (
+        decide(
+            http, run_id, pending["version"], "revise", feedback="第四次修改"
+        ).status_code
+        == 409
+    )
+    assert decide(http, run_id, pending["version"]).status_code == 202
+    result = wait_for(http, run_id, "completed")
+    assert (
+        provider.calls["vision"] == 1
+        and provider.calls["plan"] == 1
+        and provider.calls["brief_revision"] == 3
+    )
+    assert (
+        result["brief"]["version"] == pending["version"]
+        and "STAGE035" in result["image_context"]
+    )
+
+
+def test_phase035_sse_disconnect_cancelled_wait_and_retry(system, live_http):
+    http, provider, _ = system
+    run_id = submit(http, "p35-stream")["id"]
+    endpoint = f"/runs/{run_id}"
+    old = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert live_http.get(endpoint + "/events", headers=BOB).status_code == 404
+    with live_http.stream("GET", endpoint + "/events", headers=ALICE) as stream:
+        assert stream.status_code == 200 and stream.headers["content-type"].startswith(
+            "text/event-stream"
+        )
+        first = next(event_frames(stream.iter_lines()))
+        assert first["name"] == "run_queued"
+    # Disconnecting only the reader leaves the same pending approval alive.
+    assert read(http, run_id)["pending"]["version"] == old["version"]
+    for _ in range(2):
+        assert http.post(endpoint + "/cancel", headers=ALICE).status_code == 202
+    assert wait_for(http, run_id, "cancelled")["usage"]["calls_started"] == 1
+    native_terminal(http, run_id)
+    original = list(
+        event_frames(http.get(endpoint + "/events", headers=ALICE).text.splitlines())
+    )
+    assert sum(event["name"] == "cancel_requested" for event in original) == 1
+    assert (
+        original[-1]["name"] == "run_terminal"
+        and original[-1]["data"]["status"] == "cancelled"
+    )
+    assert retry(http, run_id, "foreign", BOB).status_code == 404
+    assert retry(http, run_id, "retry-wait").status_code == 202
+    current = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert current["version"] > old["version"] and current["generation"] == 1
+    assert decide(http, run_id, old["version"]).status_code == 409
+    # Resume from before the old terminal. The stream must keep reading the new attempt.
+    with live_http.stream(
+        "GET",
+        endpoint + "/events",
+        headers={**ALICE, "Last-Event-ID": str(original[-2]["id"])},
+    ) as stream:
+        parser = event_frames(stream.iter_lines())
+        replayed = next(parser)
+        assert replayed == original[-1]
+        requested = next(parser)
+        assert (
+            requested["name"] == "retry_requested"
+            and requested["data"]["next_generation"] == 1
+        )
+        restarted = next(parser)
+        assert (
+            restarted["name"] == "retry_started"
+            and restarted["data"]["generation"] == 1
+        )
+        assert decide(http, run_id, current["version"]).status_code == 202
+        remaining = list(parser)
+    assert (
+        remaining[-1]["name"] == "run_terminal"
+        and remaining[-1]["data"]["status"] == "completed"
+    )
+    assert remaining[-1]["data"]["generation"] == 1
+    assert provider.calls["plan"] == 1
+    assert retry(http, run_id, "retry-completed").status_code == 409
+
+
+def test_phase035_report_retry_fences_lost_ack_and_concurrent_requests(
+    system, monkeypatch
+):
+    http, provider, _ = system
+    provider.truncate_report = True
+    run_id = submit(http, "p35-report-fail")["id"]
+    waiting = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, waiting["version"]).status_code == 202
+    failed = wait_for(http, run_id, "failed")
+    native_terminal(http, run_id)
+    research = failed["research"]
+    assert research and not failed["report"]
+    attempts = []
+    actual = retry_module._rewind
+
+    def intermittent(target, cut):
+        attempts.append(cut)
+        if len(attempts) == 1:
+            raise ConnectionError("fixture failure before native rewind")
+        actual(target, cut)
+        raise ConnectionError("fixture lost acknowledgement after native rewind")
+
+    monkeypatch.setattr(retry_module, "_rewind", intermittent)
+    assert retry(http, run_id, "report-retry").status_code == 503
+    assert read(http, run_id)["status"] == "retry_pending"
+    provider.truncate_report = False
+    report_gate = provider.block("report")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        answers = list(
+            pool.map(
+                lambda key: retry(http, run_id, key).status_code,
+                ["report-retry", "report-retry", "other-key", "report-retry"],
+            )
+        )
+    assert answers[2] == 409
+    assert all(answers[i] in {202, 503} for i in (0, 1, 3))
+    assert report_gate.entered.wait(15)
+    stale = runs.execution_generation.set((run_id, 0))
+    try:
+        with pytest.raises(dbos_error.DBOSWorkflowConflictIDError):
+            runs.check_active(run_id)
+    finally:
+        runs.execution_generation.reset(stale)
+        report_gate.release.set()
+    finished = wait_for(http, run_id, "completed")
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert finished["generation"] == 1 and finished["research"] == research
+    assert finished["usage"]["calls_started"] == failed["usage"]["calls_started"] + 1
+    assert (
+        provider.calls["report"] == 2
+        and provider.calls["public_lookup"] == provider.calls["knowledge_lookup"] == 1
+    )
+    assert retry(http, run_id, "report-retry").status_code == 202
+
+
+def test_phase035_specialist_retry_preserves_committed_sibling_and_budget(
+    system, monkeypatch
+):
+    http, provider, _ = system
+    monkeypatch.setenv("POR_MAX_MODEL_CALLS", "10")
+    gate = provider.block("knowledge_final")
+    provider.fail_component = "knowledge_final"
+    run_id = submit(http, "p35-specialist-fail")["id"]
+    approval = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, approval["version"]).status_code == 202
+    assert gate.entered.wait(16)
+    eventually(
+        lambda: any(
+            step["function_name"] == "por.specialist" and step.get("error") is None
+            for step in runs.client().list_workflow_steps(run_id)
+        )
+    )
+    gate.release.set()
+    failed = wait_for(http, run_id, "failed")
+    native_terminal(http, run_id)
+    assert failed["usage"]["models_unconfirmed"] == 1
+    provider.fail_component = None
+    assert retry(http, run_id, "specialist-retry").status_code == 202
+    finished = wait_for(http, run_id, "completed")
+    assert (
+        provider.calls["manager_dispatch"]
+        == provider.calls["public_lookup"]
+        == provider.calls["public_final"]
+        == 1
+    )
+    assert provider.calls["knowledge_lookup"] == provider.calls["knowledge_final"] == 2
+    assert (
+        finished["usage"]["calls_started"] == 10
+        and finished["usage"]["models_unconfirmed"] == 1
+    )
+    assert (
+        finished["usage"]["tool_calls"] == 3
+        and len(finished["research"]["specialist_ids"]) == 2
+    )
+
+
+def test_phase035_retry_cannot_reset_exhausted_call_allowance(system, monkeypatch):
+    http, provider, _ = system
+    monkeypatch.setenv("POR_MAX_MODEL_CALLS", "8")
+    provider.truncate_report = True
+    run_id = submit(http, "p35-budget-fail")["id"]
+    pending = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, pending["version"]).status_code == 202
+    assert wait_for(http, run_id, "failed")["usage"]["calls_started"] == 8
+    native_terminal(http, run_id)
+    provider.truncate_report = False
+    assert retry(http, run_id, "budget-retry").status_code == 202
+    stopped = wait_for(http, run_id, "failed")
+    assert (
+        stopped["error"]["kind"] == "CallLimitReached"
+        and stopped["usage"]["calls_started"] == 8
+    )
+    assert provider.calls["report"] == 1
+    native_terminal(http, run_id)
+    assert retry(http, run_id, "budget-retry-again").status_code == 409

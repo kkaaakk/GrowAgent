@@ -1,16 +1,21 @@
 """PostgreSQL Run facts and the DBOS client's transactional commands."""
 
+from contextvars import ContextVar
 from datetime import datetime
 from functools import lru_cache
 from uuid import uuid4
 
 from agents.exceptions import AgentsException
 from dbos import DBOSClient, SQLAlchemyDatasource
+from dbos import error as dbos_error
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
     ForeignKey,
+    Integer,
+    LargeBinary,
     MetaData,
     String,
     Table,
@@ -26,18 +31,22 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from por import events, images
 from por.brief import Approval, Clarification, ResearchRequest
 from por.config import Settings, database_url
 from por.data_platform import evidence
 from por.data_platform.evidence import load_case
 
 APP = "public-opinion-research-v2"
-VERSION = "phase03-v1"
+VERSION = "phase035-v1"
 SYSTEM = "por_dbos"
 QUEUE = "por-research"
 WORKFLOW = "por.run"
-HUMAN_TOPIC = "por.human"
 TERMINAL = {"completed", "failed", "cancelled", "rejected", "expired", "interrupted"}
+NATIVE_TERMINAL = {"SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"}
+execution_generation: ContextVar[tuple[str, int] | None] = ContextVar(
+    "por_execution_generation", default=None
+)
 
 _metadata = MetaData(schema="por_app")
 _runs = Table(
@@ -56,6 +65,11 @@ _runs = Table(
     Column("research", JSONB(none_as_null=True)),
     Column("report", JSONB(none_as_null=True)),
     Column("error", JSONB(none_as_null=True)),
+    Column("image_context", String),
+    Column("generation", Integer, nullable=False, server_default=text("0")),
+    Column("interaction_version", Integer, nullable=False, server_default=text("0")),
+    Column("retry_key", String(128)),
+    Column("stopped_phase", String),
     Column("cancel_requested", Boolean, nullable=False, server_default=text("false")),
     Column(
         "submitted_at",
@@ -66,6 +80,25 @@ _runs = Table(
     Column("started_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
     UniqueConstraint("owner", "request_key"),
+)
+_images = Table(
+    "run_images",
+    _metadata,
+    Column("run_id", Uuid(as_uuid=False), ForeignKey(_runs.c.id), primary_key=True),
+    Column("position", Integer, primary_key=True),
+    Column("media_type", String, nullable=False),
+    Column("content", LargeBinary, nullable=False),
+)
+_retries = Table(
+    "run_retries",
+    _metadata,
+    Column("run_id", Uuid(as_uuid=False), ForeignKey(_runs.c.id), primary_key=True),
+    Column("key", String(128), primary_key=True),
+    Column("native_status", String, nullable=False),
+    Column("completed_at", BigInteger),
+    Column("start_step", Integer, nullable=False),
+    Column("keep", JSONB, nullable=False),
+    Column("activated", Boolean, nullable=False, server_default=text("false")),
 )
 _calls = Table(
     "model_calls",
@@ -106,6 +139,7 @@ _tools = Table(
     Column("name", String, nullable=False),
     Column("search", Boolean, nullable=False),
     Column("status", String, nullable=False),
+    Column("generation", Integer, nullable=False, server_default=text("0")),
     Column(
         "started_at",
         DateTime(timezone=True),
@@ -128,6 +162,7 @@ _agents = Table(
     Column("role", String, nullable=False),
     Column("sdk_call_id", String, nullable=False),
     Column("status", String, nullable=False),
+    Column("generation", Integer, nullable=False, server_default=text("0")),
     Column("result", String),
     Column("evidence_ids", JSONB),
     Column("tools", JSONB),
@@ -199,7 +234,28 @@ def prepare_database() -> None:
                 "ALTER TABLE por_app.model_calls ADD COLUMN IF NOT EXISTS invocation_id uuid"
             )
         )
+        db.execute(
+            text("""
+            ALTER TABLE por_app.runs
+                ADD COLUMN IF NOT EXISTS image_context varchar,
+                ADD COLUMN IF NOT EXISTS generation integer NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS interaction_version integer NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS retry_key varchar(128),
+                ADD COLUMN IF NOT EXISTS stopped_phase varchar
+        """)
+        )
+        db.execute(
+            text(
+                "ALTER TABLE por_app.tool_calls ADD COLUMN IF NOT EXISTS generation integer NOT NULL DEFAULT 0"
+            )
+        )
+        db.execute(
+            text(
+                "ALTER TABLE por_app.agent_calls ADD COLUMN IF NOT EXISTS generation integer NOT NULL DEFAULT 0"
+            )
+        )
         evidence.prepare(db)
+        events.prepare(db)
     datasource(database_url())
 
 
@@ -229,13 +285,31 @@ def _write(db, run_id: str, **values) -> None:
 
 def _active(db, run_id: str):
     row = _row(db, run_id, lock=True)
+    _require_current_generation(row)
     if row["cancel_requested"] or row["phase"] in TERMINAL:
         raise RunCancelled("Run no longer admits work.")
     return row
 
 
+def _require_current_generation(row) -> None:
+    execution = execution_generation.get()
+    if (
+        execution is not None
+        and execution[0] == row["id"]
+        and execution[1] != row["generation"]
+    ):
+        raise dbos_error.DBOSWorkflowConflictIDError(row["id"])
+
+
+def human_topic(generation: int) -> str:
+    return f"por.human.{generation}"
+
+
 def submit(owner: str, key: str, request: ResearchRequest, settings: Settings) -> str:
-    request_data = request.model_dump(mode="json")
+    uploads = images.validate_images(request.images)
+    request_data = request.model_dump(mode="json", exclude={"images"})
+    if uploads:
+        request_data["images"] = [item.metadata for item in uploads]
     case = load_case(request.case_id)
     run_id = str(uuid4())
     with engine().begin() as db:
@@ -265,6 +339,19 @@ def submit(owner: str, key: str, request: ResearchRequest, settings: Settings) -
                     "Idempotency-Key already belongs to a different request."
                 )
             return previous.id
+        if uploads:
+            db.execute(
+                insert(_images),
+                [
+                    {
+                        "run_id": run_id,
+                        "position": item.metadata["position"],
+                        "media_type": item.metadata["media_type"],
+                        "content": item.content,
+                    }
+                    for item in uploads
+                ],
+            )
         client().enqueue_in_transaction(
             db,
             {
@@ -276,7 +363,33 @@ def submit(owner: str, key: str, request: ResearchRequest, settings: Settings) -
             },
             run_id,
         )
+        events.append(db, run_id, 0, "run_queued")
     return run_id
+
+
+def read_images(run_id: str) -> list[tuple[str, bytes]]:
+    with engine().connect() as db:
+        return [
+            tuple(item)
+            for item in db.execute(
+                select(_images.c.media_type, _images.c.content)
+                .where(_images.c.run_id == run_id)
+                .order_by(_images.c.position)
+            )
+        ]
+
+
+def read_image(run_id: str, owner: str, position: int) -> tuple[str, bytes]:
+    with engine().connect() as db:
+        _row(db, run_id, owner=owner)
+        item = db.execute(
+            select(_images.c.media_type, _images.c.content).where(
+                _images.c.run_id == run_id, _images.c.position == position
+            )
+        ).one_or_none()
+        if item is None:
+            raise RunNotFound("Image not found.")
+        return item.media_type, item.content
 
 
 def interact(
@@ -302,12 +415,14 @@ def interact(
                 raise RunConflict("Answers must reference the pending questions.")
         elif command.decision == "edit" and pending["edits_remaining"] == 0:
             raise RunConflict("Brief edit limit reached.")
+        elif command.decision == "revise" and pending["ai_edits_remaining"] == 0:
+            raise RunConflict("AI Brief revision limit reached.")
         _write(db, run_id, pending={**pending, "accepted": True})
         client().send_in_transaction(
             db,
             run_id,
             {"kind": kind, **command.model_dump(mode="json")},
-            topic=HUMAN_TOPIC,
+            topic=human_topic(row["generation"]),
             idempotency_key=f"human:{command.version}",
         )
 
@@ -318,64 +433,118 @@ def cancel(run_id: str, owner: str) -> None:
         if row["phase"] in TERMINAL or row["cancel_requested"]:
             return
         _write(db, run_id, cancel_requested=True)
+        generation = row["generation"]
         client().send_in_transaction(
-            db, run_id, {"kind": "cancel"}, topic=HUMAN_TOPIC, idempotency_key="cancel"
+            db,
+            run_id,
+            {"kind": "cancel"},
+            topic=human_topic(generation),
+            idempotency_key=f"cancel:{generation}",
         )
+        events.append(db, run_id, generation, "cancel_requested")
 
 
 def begin_run(db, run_id: str) -> dict:
     row = _active(db, run_id)
-    _write(db, run_id, phase="planning", started_at=func.clock_timestamp())
+    _write(
+        db,
+        run_id,
+        phase="planning",
+        started_at=func.coalesce(_runs.c.started_at, func.clock_timestamp()),
+    )
+    events.append(db, run_id, row["generation"], "run_started")
     return {
         key: row[key]
         for key in ("configuration", "request", "case_version", "question")
     }
 
 
-def set_phase(db, run_id: str, phase: str, **values) -> None:
-    _active(db, run_id)
+def set_phase(db, run_id: str, phase: str, event: str | None = None, **values) -> None:
+    row = _active(db, run_id)
     _write(db, run_id, phase=phase, pending=None, **values)
+    if event:
+        events.append(db, run_id, row["generation"], event)
+
+
+def store_image_context(db, run_id: str, image_context: str) -> None:
+    set_phase(
+        db,
+        run_id,
+        "planning",
+        "image_understanding_completed",
+        image_context=image_context,
+    )
+
+
+def plan_completed(db, run_id: str, action: str) -> None:
+    row = _active(db, run_id)
+    events.append(db, run_id, row["generation"], "plan_completed", action=action)
 
 
 def store_brief(db, run_id: str, brief: dict) -> None:
-    set_phase(db, run_id, "research", brief=brief)
+    set_phase(db, run_id, "research", "research_started", brief=brief)
 
 
 def store_research(db, run_id: str, research: dict) -> None:
-    set_phase(db, run_id, "report", research=research)
+    set_phase(db, run_id, "report", "report_started", research=research)
 
 
 def open_interaction(
     db,
     run_id: str,
     kind: str,
-    version: int,
     values: dict,
     seconds: int,
-    deadline: float | None,
-) -> float:
-    _active(db, run_id)
-    if deadline is None:
-        deadline = db.scalar(select(func.clock_timestamp())).timestamp() + seconds
+    prior: dict | None = None,
+) -> dict:
+    row = _active(db, run_id)
+    generation = row["generation"]
+    deadline = (
+        prior["expires_at"]
+        if prior and prior["generation"] == generation
+        else db.scalar(select(func.clock_timestamp())).timestamp() + seconds
+    )
+    version = row["interaction_version"] + 1
     pending = {
         "kind": kind,
         "version": version,
+        "generation": generation,
         "expires_at": deadline,
         "accepted": False,
         **values,
     }
-    _write(db, run_id, phase=f"awaiting_{kind}", pending=pending)
-    return deadline
+    _write(
+        db,
+        run_id,
+        phase=f"awaiting_{kind}",
+        pending=pending,
+        interaction_version=version,
+    )
+    if pending.get("updated_by"):
+        events.append(
+            db,
+            run_id,
+            generation,
+            "brief_updated",
+            version=version,
+            method=pending["updated_by"],
+        )
+    events.append(
+        db, run_id, generation, f"awaiting_{kind}", version=version, expires_at=deadline
+    )
+    return {"version": version, "generation": generation, "expires_at": deadline}
 
 
 def finish(
     db, run_id: str, phase: str, report: dict | None = None, error: dict | None = None
 ) -> str:
     row = _row(db, run_id, lock=True)
+    _require_current_generation(row)
     if row["phase"] in TERMINAL:
         return row["phase"]
     if row["cancel_requested"]:
         phase, report, error = "cancelled", None, None
+    generation = row["generation"]
     _mark_unconfirmed(db, run_id)
     _write(
         db,
@@ -384,8 +553,12 @@ def finish(
         pending=None,
         report=report,
         error=error,
+        stopped_phase=row["phase"],
         finished_at=func.clock_timestamp(),
     )
+    if phase == "completed":
+        events.append(db, run_id, generation, "report_completed")
+    events.append(db, run_id, generation, "run_terminal", status=phase, error=error)
     return phase
 
 
@@ -400,18 +573,77 @@ def _mark_unconfirmed(db, run_id: str) -> None:
         (_tools, "admitted"),
         (_agents, "running"),
     ):
-        db.execute(
+        result = db.execute(
             update(table)
             .where(table.c.run_id == run_id, table.c.status == state)
             .values(status="unconfirmed", finished_at=func.clock_timestamp())
+            .returning(
+                *(
+                    (_tools.c.id, _tools.c.name, _tools.c.generation)
+                    if table is _tools
+                    else (table.c.id,)
+                )
+            )
         )
+        if table is _tools:
+            for receipt, name, admitted_generation in result:
+                events.append(
+                    db,
+                    run_id,
+                    admitted_generation,
+                    "tool_finished",
+                    call_id=receipt,
+                    tool=name,
+                    status="unconfirmed",
+                )
 
 
-def begin_attempt(run_id: str) -> None:
+def begin_attempt(run_id: str) -> int:
     """Close receipts left in flight by the prior execution under native recovery."""
     with engine().begin() as db:
-        _row(db, run_id, lock=True)
+        row = _row(db, run_id, lock=True)
+        if row["retry_key"]:
+            return activate_retry(db, row)
         _mark_unconfirmed(db, run_id)
+        return row["generation"]
+
+
+def activate_retry(db, row) -> int:
+    """Apply the pending business reset once the native execution is enqueued or owned."""
+    run_id, key = row["id"], row["retry_key"]
+    intent = (
+        db.execute(
+            select(_retries).where(_retries.c.run_id == run_id, _retries.c.key == key)
+        )
+        .mappings()
+        .one()
+    )
+    generation = row["generation"] + 1
+    keep = intent["keep"]
+    _mark_unconfirmed(db, run_id)
+    _write(
+        db,
+        run_id,
+        generation=generation,
+        retry_key=None,
+        phase=keep["phase"],
+        cancel_requested=False,
+        error=None,
+        stopped_phase=None,
+        pending=None,
+        finished_at=None,
+        report=None,
+        image_context=row["image_context"] if keep["image_context"] else None,
+        brief=row["brief"] if keep["brief"] else None,
+        research=row["research"] if keep["research"] else None,
+    )
+    db.execute(
+        update(_retries)
+        .where(_retries.c.run_id == run_id, _retries.c.key == key)
+        .values(activated=True)
+    )
+    events.append(db, run_id, generation, "retry_started", phase=keep["phase"])
+    return generation
 
 
 def _check_call_limit(
@@ -485,7 +717,8 @@ def admit_tool(
 ) -> str:
     call_id = str(uuid4())
     with engine().begin() as db:
-        config = _active(db, run_id)["configuration"]
+        row = _active(db, run_id)
+        config = row["configuration"]
         _check_call_limit(
             db, _tools, run_id, "tool_calls", config.get("max_tool_calls")
         )
@@ -507,7 +740,18 @@ def admit_tool(
                 name=name,
                 search=search,
                 status="admitted",
+                generation=row["generation"],
             )
+        )
+        events.append(
+            db,
+            run_id,
+            row["generation"],
+            "tool_started",
+            call_id=call_id,
+            invocation_id=invocation_id,
+            tool=name,
+            search=search,
         )
     return call_id
 
@@ -515,20 +759,35 @@ def admit_tool(
 def settle_tool(run_id: str, call_id: str, status: str) -> None:
     with engine().begin() as db:
         _row(db, run_id, lock=True)
-        db.execute(
+        receipt = db.execute(
             update(_tools)
             .where(
                 _tools.c.run_id == run_id,
                 _tools.c.id == call_id,
                 _tools.c.status.in_(("admitted", "unconfirmed")),
+                _tools.c.status != status,
             )
             .values(status=status, finished_at=func.clock_timestamp())
-        )
+            .returning(_tools.c.name, _tools.c.generation)
+        ).one_or_none()
+        if receipt:
+            events.append(
+                db,
+                run_id,
+                receipt.generation,
+                "tool_finished",
+                call_id=call_id,
+                tool=receipt.name,
+                status=status,
+            )
 
 
 def start_agent(run_id: str, invocation_id: str, role: str, sdk_call_id: str) -> None:
     with engine().begin() as db:
-        db.execute(
+        row = _row(db, run_id, lock=True)
+        _require_current_generation(row)
+        generation = row["generation"]
+        inserted = db.scalar(
             pg_insert(_agents)
             .values(
                 id=invocation_id,
@@ -536,9 +795,20 @@ def start_agent(run_id: str, invocation_id: str, role: str, sdk_call_id: str) ->
                 role=role,
                 sdk_call_id=sdk_call_id,
                 status="running",
+                generation=generation,
             )
             .on_conflict_do_nothing()
+            .returning(_agents.c.id)
         )
+        if inserted and role != "manager":
+            events.append(
+                db,
+                run_id,
+                generation,
+                "specialist_started",
+                invocation_id=invocation_id,
+                role=role,
+            )
 
 
 def finish_agent(
@@ -550,7 +820,8 @@ def finish_agent(
     tools: list[dict],
 ) -> None:
     with engine().begin() as db:
-        db.execute(
+        _row(db, run_id, lock=True)
+        invocation = db.execute(
             update(_agents)
             .where(
                 _agents.c.run_id == run_id,
@@ -564,7 +835,19 @@ def finish_agent(
                 tools=tools,
                 finished_at=func.clock_timestamp(),
             )
-        )
+            .returning(_agents.c.role, _agents.c.generation)
+        ).one_or_none()
+        if invocation and invocation.role != "manager":
+            events.append(
+                db,
+                run_id,
+                invocation.generation,
+                "specialist_finished",
+                invocation_id=invocation_id,
+                role=invocation.role,
+                status=status,
+                evidence_ids=refs,
+            )
 
 
 def agent_result(run_id: str, invocation_id: str) -> dict:
@@ -661,20 +944,12 @@ def read(run_id: str, owner: str) -> dict:
                 )
             ]
     native = client().retrieve_workflow(run_id).get_status().status
-    phase = record.pop("phase")
+    phase = record["phase"]
     started: datetime | None = record["started_at"]
     finished: datetime | None = record["finished_at"]
-    if phase in TERMINAL:
-        status = phase
-    elif native in ("ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"):
-        status = {
-            "ERROR": "failed",
-            "CANCELLED": "cancelled",
-            "MAX_RECOVERY_ATTEMPTS_EXCEEDED": "interrupted",
-        }[native]
-    else:
-        status = "cancel_requested" if record["cancel_requested"] else phase
+    status = project_status(record, native)
     record.pop("request_key")
+    record.pop("retry_key")
     return {
         **record,
         "status": status,
@@ -685,4 +960,45 @@ def read(run_id: str, owner: str) -> dict:
         "duration_ms": round((finished - started).total_seconds() * 1000)
         if started and finished
         else None,
+    }
+
+
+def project_status(row, native: str) -> str:
+    phase = row["phase"]
+    if row["retry_key"]:
+        return "retry_pending"
+    if phase in TERMINAL:
+        return phase
+    abnormal = {
+        "ERROR": "failed",
+        "CANCELLED": "cancelled",
+        "MAX_RECOVERY_ATTEMPTS_EXCEEDED": "interrupted",
+    }
+    if native in abnormal:
+        return abnormal[native]
+    if row["cancel_requested"]:
+        return "cancel_requested"
+    return "queued" if native in {"ENQUEUED", "DELAYED"} else phase
+
+
+def check_owner(run_id: str, owner: str) -> None:
+    with engine().connect() as db:
+        _row(db, run_id, owner=owner)
+
+
+def event_page(run_id: str, owner: str, cursor: int) -> tuple[list[dict], dict]:
+    with engine().connect() as db:
+        row = _row(db, run_id, owner=owner)
+        native = ""
+        if row["phase"] not in TERMINAL and not row["retry_key"]:
+            native = client().retrieve_workflow(run_id).get_status().status
+            if native in NATIVE_TERMINAL:
+                row = _row(db, run_id, owner=owner)
+        # A terminal Run update and its event commit together. Read events after the state snapshot.
+        results = events.after(db, run_id, cursor)
+    status = project_status(row, native)
+    return results, {
+        "status": status,
+        "generation": row["generation"],
+        "native_only": status in TERMINAL and row["phase"] not in TERMINAL,
     }

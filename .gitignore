@@ -8,5 +8,6 @@ __pycache__/
 .env
 .env.*
 .runs/
+.knowledge-storage/
 build/
 dist/

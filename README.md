@@ -12,6 +12,7 @@ Public Opinion Research 是一个基于 OpenAI Agents SDK 与 DBOS 的企业舆�
 - 汇总证据和专业成果，由普通 LLM 生成带证据 ID、来源定位和索引的 Markdown 报告。
 - 异步提交和查询 Run，通过 SSE 查看进度并从上次事件位置重连。
 - 支持 Worker 故障恢复、用户主动取消，以及失败或取消后的续跑。
+- 知识资产支持原文上传、SHA-256 去重、元数据筛选、下载和受保护的删除。
 
 ## 架构与关键设计
 
@@ -158,6 +159,61 @@ Invoke-RestMethod -Method Post -Uri "$runUrl/retry" `
 Invoke-RestMethod -Uri "$runUrl/report" -Headers $headers
 ```
 
+## 知识资产管理
+
+初始资料来自 V1 的固定提交，包含 162 份业务原文、逐文档元数据，以及冻结的 30 道开发题和 120 道测试题。评测集和数据集说明随 Git 保存。原始说明中的项目内链接以 V1 为准，许可文本随资料保存在 `data/LICENSE`。[V1 数据快照](https://github.com/kkaaakk/public_opinion_research/tree/ad398c9ad67064de1f6b4a6f33b640f5acf1313a/data) · [数据集说明](data/README.md) · [原项目许可](data/LICENSE)
+
+| `por_app.knowledge_documents` | 字段 |
+| --- | --- |
+| 文档标识 | `document_id` 主键，`sha256` 内容唯一约束 |
+| 可筛选字段 | `title`、`category`、`organization`、`data_origin` |
+| 原文 | `file_name`、`file_type`、`file_size`（字节）、`storage_path`（相对路径） |
+| 来源与扩展信息 | `source_url`、`metadata`（JSONB，初始资料保存原始清单整行）、`is_seed` |
+| 时间 | `created_at`、`updated_at`（带时区） |
+
+### 导入初始资料
+
+导入脚本和 API 共用 `POR_DATABASE_URL` 以及本地原文目录。`POR_KNOWLEDGE_STORAGE_DIR` 默认是当前工作目录下的 `.knowledge-storage`，已加入 Git 忽略规则。请为同一个知识库的所有 API 进程和导入命令配置相同的持久目录。单个文件的大小上限由 `POR_KNOWLEDGE_MAX_BYTES` 设置，默认 20 MiB。首次访问知识库时创建表，初始资料通过以下命令导入。
+
+```powershell
+# POR_DATABASE_URL 使用上文的 PostgreSQL 配置
+$env:POR_KNOWLEDGE_STORAGE_DIR = '.knowledge-storage'
+uv run --locked python scripts/import_knowledge.py
+```
+
+脚本从 `data/metadata/documents.jsonl` 定位原文并核对 SHA-256，保留 V1 文档 ID 和完整来源字段。重复执行会报告 `total`、`imported`、`duplicates`、`failed`。旧 ID 对应其他内容，或同一哈希已占用其他 ID 时，脚本逐行报告冲突并以非零状态退出。先导入初始资料，再上传这批资料的其他副本，可以保留原始 ID。
+
+入库事务先预留文档 ID 和哈希，原文写入成功后提交。数据库明确拒绝提交时清理本次文件。连接中断导致提交结果未知时，优先保全原文，供操作员按记录与相对路径核对。
+
+### 知识库 API
+
+知识库由 `POR_API_TOKENS` 配置的操作员共享，各接口沿用 Bearer 令牌。上传接受 PDF、Markdown（`.md` 或 `.markdown`）、JSON、TXT 和 PNG，文本格式采用 UTF-8。`multipart/form-data` 必填 `file`、`title`、`category`、`organization` 和 `data_origin`。`source_url` 接受 HTTP(S) 地址，`metadata` 接受 JSON 对象字符串。分类和来源类型为小写标识，例如 `product_docs`、`public` 或 `synthetic`。
+
+| 方法与路径 | 响应 |
+| --- | --- |
+| `POST /knowledge/documents` | 新入库返回 `201`。相同内容返回 `200`、已有 `document_id` 和 `duplicate: true`。两种响应均包含 `document`。 |
+| `GET /knowledge/documents` | 返回 `items`、`total`、`page` 和 `page_size`。`title`、`organization` 支持忽略大小写的子串筛选，`category`、`data_origin` 精确筛选。 |
+| `GET /knowledge/documents/{id}` | 返回单条文档元数据。 |
+| `GET /knowledge/documents/{id}/file` | 以附件形式返回原始字节。 |
+| `DELETE /knowledge/documents/{id}` | 删除 API 上传的记录和文件后返回 `204`，初始资料受冻结评测保护并返回 `409`。 |
+
+现有研究报告引用 Run 内保存的证据快照。初始资料整体保留，以保护评测中的证据定位和排除文档关系。
+
+```powershell
+$api = 'http://127.0.0.1:8000'
+$headers = @{ Authorization = "Bearer $env:POR_API_TOKEN" }
+$example = Join-Path $env:TEMP 'por-knowledge-example.txt'
+Set-Content -LiteralPath $example -Encoding utf8 -Value '知识资产上传示例'
+$uploaded = curl.exe -fsS -H "Authorization: Bearer $env:POR_API_TOKEN" `
+  -F "file=@$example" -F 'title=上传示例' -F 'category=faq' `
+  -F 'organization=演练企业' -F 'data_origin=synthetic' "$api/knowledge/documents" | ConvertFrom-Json
+$documentUrl = "$api/knowledge/documents/$($uploaded.document_id)"
+Invoke-RestMethod -Headers $headers -Uri "$api/knowledge/documents?category=faq&page=1&page_size=10"
+Invoke-RestMethod -Headers $headers -Uri $documentUrl
+Invoke-WebRequest -Headers $headers -Uri "$documentUrl/file" -OutFile "$example.download"
+Invoke-RestMethod -Method Delete -Headers $headers -Uri $documentUrl
+```
+
 ## 实验与测试
 
 以下是 V2 阶段验收记录。真实调用使用方舟 `doubao-seed-2-0-mini-260428` 和西贝固定样本。恢复、并发与取消合同由可控模型响应配合真实 Worker 和独立 PostgreSQL 验证。
@@ -179,9 +235,16 @@ uv run --locked pytest -q tests/test_durable_runtime.py -k 'phase035 or cancella
 
 PostgreSQL 测试使用可创建临时数据库的测试账号，并启动真实 Worker 进程。
 
+```powershell
+$env:POR_TEST_DATABASE_URL = $env:POR_DATABASE_URL
+uv run --locked pytest -q tests/test_knowledge_documents.py
+```
+
+知识资产集成测试在真实 PostgreSQL 上运行两轮完整导入，并验证文件、元数据、冻结评测引用、并发去重和写入失败回滚。
+
 ## 后续建设方向
 
-- 数据中台与完整知识库检索能力。
+- 知识库检索能力。
 - 舆情垂直业务 Skills。
 - Agent 评测中台。
 - 基于评测优化研究质量和执行效率。

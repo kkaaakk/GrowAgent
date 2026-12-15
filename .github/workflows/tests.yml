@@ -34,7 +34,7 @@ jobs:
           version: "0.11.24"
           python-version: "3.11"
       - run: uv sync --locked
-      - run: uv run --locked ruff check src scripts tests
+      - run: uv run --locked ruff check src scripts tests experiments
       - run: uv run --locked pytest -q
         env:
           POR_TEST_DATABASE_URL: postgresql+psycopg://por:por-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/por_test

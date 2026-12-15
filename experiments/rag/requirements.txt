@@ -1,0 +1,13 @@
+# Experiment-only dependencies (independent from the production runtime).
+# Python 3.11. Verified with: uv venv .venv-rag --python 3.11
+# uv pip install --python .venv-rag/Scripts/python.exe -r experiments/rag/requirements.txt
+numpy==2.4.6
+pillow==13.0.0
+pymupdf==2.2
+pytesseract==0.3.13
+PyYAML==6.0.5
+pytest==9.2.0
+sentence-transformers==6.3.0
+tokenizers==0.23.3
+torch==2.15.0
+transformers==5.27.1

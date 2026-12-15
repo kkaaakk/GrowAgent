@@ -1,1 +1,1 @@
-"""Research evidence and source snapshots."""
+"""Research evidence and raw knowledge assets."""

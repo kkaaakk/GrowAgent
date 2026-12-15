@@ -18,6 +18,9 @@ from sqlalchemy.exc import OperationalError
 from por import events, runs
 from por.brief import Approval, Clarification, ResearchRequest
 from por.config import ConfigurationError, Settings
+from por.data_platform import api as knowledge_api
+from por.data_platform.documents import DocumentError
+from por.data_platform.storage import StorageError
 from por.images import InvalidImage
 from por.retry import RetryUnavailable
 from por.retry import retry as retry_run
@@ -66,6 +69,10 @@ Owner = Annotated[str, Depends(trusted_owner)]
 RequestKey = Annotated[
     str, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
 ]
+
+app.include_router(knowledge_api.router, dependencies=[Depends(trusted_owner)])
+app.add_exception_handler(DocumentError, knowledge_api.document_error)
+app.add_exception_handler(StorageError, knowledge_api.storage_error)
 
 
 @app.exception_handler(ConfigurationError)

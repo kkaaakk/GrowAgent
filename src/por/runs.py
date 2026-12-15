@@ -224,10 +224,14 @@ def datasource(url: str) -> SQLAlchemyDatasource:
     return SQLAlchemyDatasource.create(url, engine=_engine(url), schema=SYSTEM)
 
 
+def prepare_app_schema(db) -> None:
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext('por-v2-schema-init'))"))
+    db.execute(text("CREATE SCHEMA IF NOT EXISTS por_app"))
+
+
 def prepare_database() -> None:
     with engine().begin() as db:
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtext('por-v2-schema-init'))"))
-        db.execute(text("CREATE SCHEMA IF NOT EXISTS por_app"))
+        prepare_app_schema(db)
         _metadata.create_all(db)
         db.execute(
             text(

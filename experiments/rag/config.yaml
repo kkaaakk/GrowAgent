@@ -1,0 +1,34 @@
+experiment:
+  name: baseline
+  output_dir: .tmp/rag_experiments/baseline
+
+data:
+  knowledge_dir: data/knowledge/public_opinion
+  metadata_path: data/metadata/documents.jsonl
+  dev_benchmark_path: data/benchmark/dev.jsonl
+
+parsing:
+  schema_version: 1
+  pdf_ocr_when_text_chars_lte: 0
+  ocr:
+    languages: eng+chi_sim
+    pdf_zoom: 2.0
+    tesseract_cmd: null
+    tessdata_dir: null
+
+chunking:
+  version: 1
+  chunk_size: 96
+  chunk_overlap: 16
+
+embedding:
+  model_name: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  device: null
+  batch_size: 64
+  normalize: true
+
+retrieval:
+  top_k: 20
+
+evaluation:
+  ks: [1, 3, 5, 10, 20]

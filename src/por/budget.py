@@ -1,4 +1,10 @@
-"""Atomic admission and settlement of physical model and tool calls."""
+"""Model and tool call receipts with per-Run admission and settlement.
+
+Admission counts existing receipts and inserts inside one transaction. It is not a
+concurrency-safe reservation: two callers can both pass the count check. Round two
+moves admission to a shared per-Run budget guarded by an asyncio.Lock and keeps this
+module for durable records and usage summaries.
+"""
 
 from uuid import uuid4
 
@@ -177,12 +183,41 @@ def settle_tool(run_id: str, call_id: str, status: str) -> None:
         )
 
 
-def mark_unconfirmed(run_id: str) -> None:
-    """Close receipts left in flight by a prior execution attempt."""
-    with db.engine().begin() as session:
-        for table in (_calls, _tools):
-            session.execute(
-                update(table)
-                .where(table.c.run_id == run_id, table.c.status == "admitted")
-                .values(status="unconfirmed", finished_at=func.clock_timestamp())
-            )
+def usage(run_id: str) -> dict:
+    """Summarize recorded model Usage and tool receipts for one Run."""
+    with db.engine().connect() as session:
+        calls = [
+            dict(row)
+            for row in session.execute(
+                select(_calls)
+                .where(_calls.c.run_id == run_id)
+                .order_by(_calls.c.started_at, _calls.c.id)
+            ).mappings()
+        ]
+        tool_calls = session.scalar(
+            select(func.count()).select_from(_tools).where(_tools.c.run_id == run_id)
+        )
+    totals = {}
+    for key in ("input_tokens", "output_tokens", "total_tokens"):
+        values = [
+            row["usage"][key]
+            for row in calls
+            if row["usage"] and row["usage"].get(key) is not None
+        ]
+        totals[key] = sum(values) if values else None
+    return {
+        "model_calls": len(calls),
+        "models_in_flight": sum(row["status"] == "admitted" for row in calls),
+        "tool_calls": tool_calls,
+        **totals,
+        "receipts": [
+            {
+                "id": row["id"],
+                "component": row["component"],
+                "invocation_id": row["invocation_id"],
+                "status": row["status"],
+                **(row["usage"] or {}),
+            }
+            for row in calls
+        ],
+    }

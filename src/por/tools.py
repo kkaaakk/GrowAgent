@@ -1,4 +1,4 @@
-"""Native SDK evidence tools, with one canonical evidence and pagination path."""
+"""Generic evidence tools: paginated re-reads and real web search."""
 
 import asyncio
 import json
@@ -12,7 +12,6 @@ from pydantic import Field, ValidationError
 
 from por.config import ConfigurationError
 from por.data_platform import evidence
-from por.data_platform.evidence import EvidenceTopic, SourceKind
 from por.harness import Invocation, tool_call
 
 EvidenceId = Annotated[str, Field(pattern=evidence.REFERENCE_PATTERN)]
@@ -23,35 +22,6 @@ PageLimit = Annotated[int, Field(ge=64, le=2400)]
 def can_read_evidence(context: RunContextWrapper[Invocation], agent: object) -> bool:
     invocation = context.context
     return bool(invocation.memory.evidence_ids - invocation.inline_refs)
-
-
-async def _retrieve(
-    context: ToolContext[Invocation], kind: SourceKind, topic: EvidenceTopic
-) -> str:
-    async with tool_call(context, search=True):
-        invocation = context.context
-        records = [
-            item
-            for item in invocation.memory.case.evidence
-            if item.kind == kind and (topic == "all" or topic in item.topics)
-        ]
-        return await invocation.collect(records)
-
-
-@function_tool(strict_mode=False, failure_error_function=None)
-async def search_public_evidence(
-    context: ToolContext[Invocation], topic: EvidenceTopic = "all"
-) -> str:
-    """检索固定样本的公开报道和监管发布，返回证据 ID 和预览。"""
-    return await _retrieve(context, "public_web", topic)
-
-
-@function_tool(strict_mode=False, failure_error_function=None)
-async def search_knowledge_evidence(
-    context: ToolContext[Invocation], topic: EvidenceTopic = "all"
-) -> str:
-    """检索固定样本中标注为合成资料的内部规程。"""
-    return await _retrieve(context, "synthetic_internal", topic)
 
 
 @function_tool(
@@ -82,16 +52,13 @@ async def tavily_search(
     query: Annotated[str, Field(min_length=1, max_length=400)],
     max_results: Literal[1, 2, 3, 4, 5] = 4,
 ) -> str:
-    """在获批案例时间窗内检索真实公开网页，保留 URL 和提供方返回的正文。"""
+    """检索真实公开网页，保留 URL 和提供方返回的正文。"""
     invocation = context.context
-    if invocation.role != "public_web" or not invocation.memory.settings.tavily_enabled:
-        return '{"error":"Tavily is not enabled for this Agent."}'
+    if not invocation.memory.settings.tavily_enabled:
+        return '{"error":"Tavily is not enabled."}'
     key = os.environ.get("TAVILY_API_KEY", "").strip()
     if not key:
-        raise ConfigurationError(
-            "Set TAVILY_API_KEY in the worker when Tavily is enabled."
-        )
-    case = invocation.memory.case
+        raise ConfigurationError("Set TAVILY_API_KEY when Tavily is enabled.")
     async with tool_call(context, search=True):
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
@@ -101,8 +68,6 @@ async def tavily_search(
                     "query": query,
                     "max_results": max_results,
                     "include_raw_content": "markdown",
-                    "start_date": case.start.isoformat(),
-                    "end_date": case.end.isoformat(),
                 },
             )
             response.raise_for_status()

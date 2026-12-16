@@ -14,14 +14,13 @@ from agents.tool_context import ToolContext
 from por import budget, db
 from por.config import Settings
 from por.data_platform import evidence
-from por.data_platform.evidence import EvidenceRecord, ResearchCase
+from por.data_platform.evidence import EvidenceRecord
 
 
 @dataclass
 class RunMemory:
     run_id: str
     settings: Settings
-    case: ResearchCase
     evidence_ids: set[str] = field(default_factory=set)
 
     def records(self, refs: list[str]) -> list[EvidenceRecord]:
@@ -36,8 +35,6 @@ class RunMemory:
 @dataclass
 class Invocation:
     memory: RunMemory
-    role: str
-    sdk_call_id: str
     id: str = field(default_factory=lambda: str(uuid4()))
     evidence_ids: set[str] = field(default_factory=set)
     tools: dict[str, dict] = field(default_factory=dict)

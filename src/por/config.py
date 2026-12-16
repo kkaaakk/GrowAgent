@@ -3,11 +3,9 @@
 import os
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 Provider = Literal["deepseek", "volcengine"]
-Plugin = Literal["social-research", "enterprise-research"]
-PLUGINS = {"social-research", "enterprise-research"}
 _DEFAULT_MODELS = {
     "deepseek": "deepseek-flash",
     "volcengine": "doubao-seed-2-0-mini-260428",
@@ -30,28 +28,13 @@ class Settings(BaseModel):
     l1_enabled: bool = True
     evidence_preview_chars: int = Field(default=360, ge=64, le=1600)
     tavily_enabled: bool = False
-    mcp_plugins: tuple[Plugin, ...] = ()
     request_timeout_seconds: PositiveInt = 90
-
-    @model_validator(mode="after")
-    def unique_plugins(self) -> "Settings":
-        if len(set(self.mcp_plugins)) != len(self.mcp_plugins):
-            raise ValueError("MCP plugins must be listed once.")
-        return self
 
     @classmethod
     def from_env(cls) -> "Settings":
         provider = os.environ.get("POR_PROVIDER", "").strip() or "deepseek"
         if provider not in _DEFAULT_MODELS:
             raise ConfigurationError("POR_PROVIDER must be deepseek or volcengine.")
-        configured = os.environ.get("POR_MCP_PLUGINS", "").strip()
-        plugins = (
-            tuple(item.strip() for item in configured.split(",")) if configured else ()
-        )
-        if set(plugins) - PLUGINS or len(set(plugins)) != len(plugins):
-            raise ConfigurationError(
-                "POR_MCP_PLUGINS accepts social-research and enterprise-research once each."
-            )
         evidence_preview = positive_env("POR_EVIDENCE_PREVIEW_CHARS", 360)
         if not 64 <= evidence_preview <= 1600:
             raise ConfigurationError(
@@ -67,7 +50,6 @@ class Settings(BaseModel):
             l1_enabled=flag_env("POR_L1_ENABLED", True),
             evidence_preview_chars=evidence_preview,
             tavily_enabled=flag_env("POR_ENABLE_TAVILY", False),
-            mcp_plugins=plugins,
         )
 
 

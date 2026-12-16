@@ -1,16 +1,13 @@
-"""The frozen corpus and the canonical store for full tool evidence."""
+"""The canonical store for full tool evidence and its pagination helpers."""
 
 from datetime import date
-from functools import lru_cache
 from hashlib import sha256
-from importlib.resources import files
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 from sqlalchemy import Column, MetaData, String, Table, Uuid, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-CaseId = Literal["xibei-2025-09"]
 EvidenceTopic = Literal["all", "timeline", "disclosure", "response", "risk"]
 SourceKind = Literal["public_web", "synthetic_internal", "tool_output"]
 REFERENCE_PATTERN = r"^(?:WEB|KB|MCP)-(?:[0-9]{2}|[0-9a-f]{24})$"
@@ -48,43 +45,6 @@ class EvidenceRecord(BaseModel):
         ):
             raise ValueError("Synthetic evidence requires a local locator.")
         return self
-
-
-class ResearchCase(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    id: CaseId
-    version: str
-    title: str
-    start: date
-    end: date
-    question: str
-    evidence: tuple[EvidenceRecord, ...] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def validate_case(self) -> "ResearchCase":
-        if len({item.id for item in self.evidence}) != len(self.evidence):
-            raise ValueError("Evidence IDs must be unique within the corpus.")
-        if {item.kind for item in self.evidence} != {
-            "public_web",
-            "synthetic_internal",
-        }:
-            raise ValueError(
-                "The replay case requires public and synthetic internal material."
-            )
-        if self.start > self.end:
-            raise ValueError("The case start date must be at or before the end date.")
-        return self
-
-
-@lru_cache(maxsize=1)
-def load_case(case_id: CaseId) -> ResearchCase:
-    case = ResearchCase.model_validate_json(
-        files(__package__).joinpath("xibei-2025-09.json").read_text(encoding="utf-8")
-    )
-    if case.id != case_id:
-        raise ValueError("The requested case does not match the replay corpus.")
-    return case
 
 
 def prepare(db) -> None:

@@ -5,11 +5,11 @@
 ## 保留能力
 
 - **知识资产平台。** 原文上传、SHA-256 去重、元数据筛选、下载、受保护的删除，以及冻结资料的幂等导入。初始资料包含 162 份业务原文、逐文档元数据，以及冻结的 30 道开发题和 120 道测试题。
-- **数据中台存储。** PostgreSQL `por_app` 模式下的知识文档表、证据表、事件表与调用回执表；本地原文目录可配置。
+- **数据中台存储。** PostgreSQL `por_app` 模式下的知识文档表、证据表与调用回执表；本地原文目录可配置。
 - **工具执行与 Harness。** SDK 原生 `function_tool` 工具注册与执行、调用上下文、Hooks、工具结果外部化（L1）：完整结果写入 PostgreSQL，模型侧只返回预览或分页。
-- **检索与 MCP。** 固定样本证据检索、真实网页检索（Tavily），以及可选的 Apify 与企查查 MCP 插件，按角色授权。
-- **预算管理。** 模型与工具物理调用的原子准入、幂等结算和未确认用量标记，按 Run 计数 Token 与调用次数。
-- **服务与事件基础设施。** FastAPI 应用、Bearer 鉴权、数据库异常映射，以及持久化事件表与 SSE 帧格式。
+- **检索与 MCP。** 通用网页检索（Tavily）与通用 MCP 连接：按调用方传入的服务器定义建立连接、发现工具、包装为 SDK 工具并外部化结果；不内置任何业务 MCP 服务器，也不在框架内按角色判定工具权限。
+- **预算管理。** 模型与工具调用的计数准入、幂等结算与用量汇总，按 Run 记录 Token 与调用次数。
+- **服务与事件基础设施。** FastAPI 应用、Bearer 鉴权、数据库异常映射，以及通用的 SSE 帧格式化。
 - **RAG 实验与评测资产。** `experiments/rag` 保存基线、成熟组件集成、评测脚本与结果，相关数据与指标完整保留。
 
 ## 架构
@@ -57,7 +57,9 @@ uv run --locked uvicorn por.api:app --host 127.0.0.1 --port 8000
 
 `POR_API_TOKENS` 是 owner 到 bearer token 的 JSON 映射，知识库由这些操作员共享。`GET /health` 不需要鉴权，其余接口使用 `Authorization: Bearer <token>`。
 
-工具与预算配置从环境读取，包括 `POR_PROVIDER`、`POR_MODEL`、`POR_TOKEN_LIMIT`、`POR_MAX_MODEL_CALLS`、`POR_MAX_TOOL_CALLS`、`POR_MAX_SEARCH_CALLS`、`POR_L1_ENABLED`、`POR_EVIDENCE_PREVIEW_CHARS`、`POR_ENABLE_TAVILY` 与 `POR_MCP_PLUGINS`。[配置定义](src/por/config.py) · [预算回执](src/por/budget.py)
+工具与预算配置从环境读取，包括 `POR_PROVIDER`、`POR_MODEL`、`POR_TOKEN_LIMIT`、`POR_MAX_MODEL_CALLS`、`POR_MAX_TOOL_CALLS`、`POR_MAX_SEARCH_CALLS`、`POR_L1_ENABLED`、`POR_EVIDENCE_PREVIEW_CHARS` 与 `POR_ENABLE_TAVILY`。[配置定义](src/por/config.py) · [预算回执](src/por/budget.py)
+
+MCP 服务器不再来自环境变量配置：调用方用 `por.plugins.McpServer(name, url, token_env)` 声明连接，凭据仍从对应环境变量读取。
 
 ## 知识资产管理
 
@@ -136,11 +138,17 @@ $env:POR_TEST_DATABASE_URL = $env:POR_DATABASE_URL
 uv run --locked pytest -q tests/test_knowledge_documents.py tests/test_budget.py
 ```
 
-知识资产集成测试在真实 PostgreSQL 上运行两轮完整导入，并验证文件、元数据、冻结评测引用、并发去重和写入失败回滚；预算测试验证模型与工具的准入计数、Token 阈值、幂等结算与未确认用量标记。
+知识资产集成测试在真实 PostgreSQL 上运行两轮完整导入，并验证文件、元数据、冻结评测引用、并发去重和写入失败回滚；预算测试验证模型与工具的准入计数、Token 阈值、幂等结算与用量汇总；工具测试覆盖 L1 预览、分页合并与 Tavily 外部化；MCP 测试覆盖服务器连接、工具发现、SDK 包装与结果外部化。
+
+## 迁移与第二轮事项
+
+- **冻结案例资产。** `src/por/data_platform/xibei-2025-09.json` 作为离线样例保留，生产代码不再加载固定案例，也不依赖案例时间窗与固定检索主题；Harness、工具与 MCP 均不依赖具体业务角色。
+- **预算表结构差异。** `por_app.model_calls` 与 `por_app.tool_calls` 不再由旧 Run 表外键约束，也不再包含执行代际列；新库由 `budget.prepare` 创建精简结构。存量数据库不会被自动修改或删除，旧表与旧列继续存在。
+- **准入并发边界。** 当前准入是同一事务内的 count + insert，并发请求可能同时通过计数检查，不宣称并发原子性。第二轮在单进程内使用 Run 级共享 Budget 对象与 `asyncio.Lock` 完成准入，数据库只负责调用记录持久化。
+- **SSE 接入。** 本轮只保留帧格式化；第二轮通过 SDK 原生流式执行接入事件流，不预建事件存储与重放机制。
 
 ## 后续建设方向
 
 - 知识库检索能力与数据中台服务化。
-- 舆情垂直业务 Skills。
 - Agent 评测中台。
 - 基于评测优化检索质量与执行效率。

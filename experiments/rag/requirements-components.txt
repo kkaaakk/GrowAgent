@@ -1,0 +1,24 @@
+# Phase 04.2.2 mature RAG component dependencies (experiment-only).
+# Installed into the existing .venv-rag incrementally; production pyproject.toml
+# and uv.lock stay untouched. Verified with Python 3.11:
+#   uv pip install --python .venv-rag/Scripts/python.exe -r experiments/rag/requirements-components.txt
+-r requirements.txt
+
+# Document parsing / layout / OCR
+docling[rapidocr]==2.159.0
+docling-slim==2.159.0
+docling-core==2.110.0
+docling-ibm-models==4.0.5
+docling-parse==7.29.1
+rapidocr==3.10.1
+onnxruntime==1.32.0
+
+# Chunking
+langchain-text-splitters==1.2.0
+langchain-core==1.9.5
+
+# Embedding / reranking inference
+FlagEmbedding==1.4.2
+
+# Vector database client (Milvus Standalone server runs via Docker Compose)
+pymilvus==3.0.5

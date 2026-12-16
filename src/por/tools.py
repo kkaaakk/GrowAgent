@@ -36,23 +36,33 @@ async def read_evidence(
     """仅在已有证据不足以核对关键事实时，按字符偏移回查原文。next_offset 为 null 表示页已到末尾。"""
     invocation = context.context
     if ref not in invocation.memory.evidence_ids:
-        return '{"error":"Evidence unavailable in this Run."}'
+        return '{"error":"Evidence unavailable in this Run. Search again."}'
     if ref in invocation.inline_refs:
         return json.dumps({"id": ref, "status": "already_inline"})
-    (record,) = await asyncio.to_thread(invocation.memory.records, [ref])
+    async with tool_call(context, search=False):
+        try:
+            (record,) = await asyncio.to_thread(invocation.memory.records, [ref])
+        except LookupError:
+            return '{"error":"Evidence unavailable in this Run. Search again."}'
     invocation.grant([ref])
     page = evidence.page(record.text, offset, limit)
     invocation.show_page(ref, page)
     return json.dumps({"id": ref, **page}, ensure_ascii=False)
 
 
-@function_tool(strict_mode=False, failure_error_function=None)
+def search_error(_context, error):
+    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 400:
+        return '{"error":"Search rejected. Use descriptive keywords instead of a bare URL or site filter."}'
+    raise error
+
+
+@function_tool(strict_mode=False, failure_error_function=search_error)
 async def tavily_search(
     context: ToolContext[Invocation],
     query: Annotated[str, Field(min_length=1, max_length=400)],
     max_results: Literal[1, 2, 3, 4, 5] = 4,
 ) -> str:
-    """检索真实公开网页，保留 URL 和提供方返回的正文。"""
+    """用主题关键词检索公开网页，不要只传 URL 或 site 限定符。保留 URL 和提供方返回的正文。"""
     invocation = context.context
     if not invocation.memory.settings.tavily_enabled:
         return '{"error":"Tavily is not enabled."}'

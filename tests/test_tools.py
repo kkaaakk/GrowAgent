@@ -25,7 +25,7 @@ def context(name, invocation, arguments="{}"):
 
 
 def memory(settings):
-    return Invocation(RunMemory(str(uuid4()), settings))
+    return Invocation(RunMemory(str(uuid4()), settings, "owner", str(uuid4())))
 
 
 def record(text="证据正文"):
@@ -85,6 +85,7 @@ def test_page_coverage_merges_gaps_and_accepts_more_than_three_reads(monkeypatch
                     page["next_offset"] is None
                     and source.id not in invocation.inline_refs
                 )
+        assert invocation.memory.budget.counts["tool_calls"] == 6
         assert source.id in invocation.inline_refs
         assert not tools.read_evidence.is_enabled(wrapped, None)
 
@@ -172,3 +173,32 @@ def test_tavily_is_role_neutral_and_keeps_full_evidence(monkeypatch):
         }
     ]
     assert saved[0].text == "原文" * 500 and saved[0].id.startswith("WEB-")
+
+
+def test_tavily_bad_request_is_a_counted_tool_error(monkeypatch):
+    original = httpx.AsyncClient
+    monkeypatch.setenv("TAVILY_API_KEY", "fixture-key")
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: original(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(400, json={"detail": "bad query"})
+            )
+        ),
+    )
+
+    async def run():
+        invocation = memory(
+            Settings(provider="dashscope", model="test", tavily_enabled=True)
+        )
+        result = await tools.tavily_search.on_invoke_tool(
+            context("tavily_search", invocation), '{"query":"site:example.org"}'
+        )
+        assert "error" in json.loads(result)
+        usage = await invocation.memory.budget.finish()
+        assert usage["search_calls"] == usage["tool_calls"] == 1
+        assert usage["receipts"][0]["status"] == "failed"
+        assert usage["receipts"][0]["http_status"] == 400
+
+    asyncio.run(run())

@@ -8,10 +8,10 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 import httpx
-from agents import RunConfig, RunHooks
+from agents import RunHooks
 from agents.tool_context import ToolContext
 
-from por import runs
+from por import budget, db
 from por.config import Settings
 from por.data_platform import evidence
 from por.data_platform.evidence import EvidenceRecord, ResearchCase
@@ -23,15 +23,14 @@ class RunMemory:
     settings: Settings
     case: ResearchCase
     evidence_ids: set[str] = field(default_factory=set)
-    specialists: dict[str, str] = field(default_factory=dict)
 
     def records(self, refs: list[str]) -> list[EvidenceRecord]:
-        with runs.engine().connect() as db:
-            return evidence.read_records(db, self.run_id, refs)
+        with db.engine().connect() as session:
+            return evidence.read_records(session, self.run_id, refs)
 
     def save(self, items: list[EvidenceRecord]) -> None:
-        with runs.engine().begin() as db:
-            evidence.save_records(db, self.run_id, items)
+        with db.engine().begin() as session:
+            evidence.save_records(session, self.run_id, items)
 
 
 @dataclass
@@ -90,56 +89,16 @@ current_invocation: ContextVar[Invocation | None] = ContextVar(
 )
 
 
-async def _finish(context: Invocation, status: str, result: str | None = None) -> None:
-    await asyncio.to_thread(
-        runs.finish_agent,
-        context.memory.run_id,
-        context.id,
-        status,
-        result,
-        sorted(context.evidence_ids),
-        list(context.tools.values()),
-    )
-
-
 @asynccontextmanager
 async def bind_invocation(context: Invocation):
     token = current_invocation.set(context)
     try:
         yield
-    except BaseException:
-        await asyncio.to_thread(
-            runs.start_agent,
-            context.memory.run_id,
-            context.id,
-            context.role,
-            context.sdk_call_id,
-        )
-        await _finish(context, "failed")
-        raise
     finally:
         current_invocation.reset(token)
 
 
 class HarnessHooks(RunHooks[Invocation]):
-    async def on_agent_start(self, context, agent) -> None:
-        invocation = context.context
-        await asyncio.to_thread(
-            runs.start_agent,
-            invocation.memory.run_id,
-            invocation.id,
-            invocation.role,
-            invocation.sdk_call_id,
-        )
-
-    async def on_agent_end(self, context, agent, output) -> None:
-        invocation = context.context
-        # Manager text is already the Run's committed conclusion.
-        result = (
-            output if invocation.role != "manager" and isinstance(output, str) else None
-        )
-        await _finish(invocation, "completed", result)
-
     async def on_tool_start(self, context, agent, tool) -> None:
         if isinstance(context, ToolContext):
             context.context.tools[context.tool_call_id] = {
@@ -158,29 +117,27 @@ class HarnessHooks(RunHooks[Invocation]):
 
 
 HOOKS = HarnessHooks()
-RUN_CONFIG = RunConfig(
-    tracing_disabled=True,
-    trace_include_sensitive_data=False,
-    tool_not_found_behavior="return_error_to_model",
-)
 
 
 @asynccontextmanager
 async def tool_call(context: ToolContext[Invocation], *, search: bool):
     invocation = context.context
+    settings = invocation.memory.settings
     run_id = invocation.memory.run_id
     receipt = await asyncio.to_thread(
-        runs.admit_tool,
+        budget.admit_tool,
         run_id,
         invocation.id,
         context.tool_call_id,
         context.tool_name,
         search,
+        settings.max_tool_calls,
+        settings.max_search_calls,
     )
     try:
         yield
     except asyncio.CancelledError:
-        await asyncio.to_thread(runs.settle_tool, run_id, receipt, "unconfirmed")
+        await asyncio.to_thread(budget.settle_tool, run_id, receipt, "unconfirmed")
         raise
     except Exception as exc:
         unknown = (httpx.TransportError, ConnectionError, TimeoutError)
@@ -189,7 +146,7 @@ async def tool_call(context: ToolContext[Invocation], *, search: bool):
             if isinstance(exc, unknown) or isinstance(exc.__cause__, unknown)
             else "failed"
         )
-        await asyncio.to_thread(runs.settle_tool, run_id, receipt, status)
+        await asyncio.to_thread(budget.settle_tool, run_id, receipt, status)
         raise
     else:
-        await asyncio.to_thread(runs.settle_tool, run_id, receipt, "returned")
+        await asyncio.to_thread(budget.settle_tool, run_id, receipt, "returned")

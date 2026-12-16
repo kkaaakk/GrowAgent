@@ -1,4 +1,4 @@
-"""Native SDK research tools, with one canonical evidence and pagination path."""
+"""Native SDK evidence tools, with one canonical evidence and pagination path."""
 
 import asyncio
 import json
@@ -10,14 +10,12 @@ from agents import RunContextWrapper, function_tool
 from agents.tool_context import ToolContext
 from pydantic import Field, ValidationError
 
-from por import runs
 from por.config import ConfigurationError
 from por.data_platform import evidence
 from por.data_platform.evidence import EvidenceTopic, SourceKind
 from por.harness import Invocation, tool_call
 
 EvidenceId = Annotated[str, Field(pattern=evidence.REFERENCE_PATTERN)]
-ResultId = Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
 Offset = Annotated[int, Field(ge=0)]
 PageLimit = Annotated[int, Field(ge=64, le=2400)]
 
@@ -25,13 +23,6 @@ PageLimit = Annotated[int, Field(ge=64, le=2400)]
 def can_read_evidence(context: RunContextWrapper[Invocation], agent: object) -> bool:
     invocation = context.context
     return bool(invocation.memory.evidence_ids - invocation.inline_refs)
-
-
-def can_read_research(context: RunContextWrapper[Invocation], agent: object) -> bool:
-    invocation = context.context
-    return invocation.role == "manager" and bool(
-        invocation.memory.specialists.keys() - invocation.inline_refs
-    )
 
 
 async def _retrieve(
@@ -83,28 +74,6 @@ async def read_evidence(
     page = evidence.page(record.text, offset, limit)
     invocation.show_page(ref, page)
     return json.dumps({"id": ref, **page}, ensure_ascii=False)
-
-
-@function_tool(
-    strict_mode=False, failure_error_function=None, is_enabled=can_read_research
-)
-async def read_research(
-    context: ToolContext[Invocation],
-    ref: ResultId,
-    offset: Offset = 0,
-    limit: PageLimit = 1600,
-) -> str:
-    """仅在已有专业成果不足以核对关键判断时，按字符偏移回查相关部分。"""
-    invocation = context.context
-    memory = invocation.memory
-    if invocation.role != "manager" or ref not in memory.specialists:
-        return '{"error":"Research result unavailable in this invocation."}'
-    if ref in invocation.inline_refs:
-        return json.dumps({"research_id": ref, "status": "already_inline"})
-    row = await asyncio.to_thread(runs.agent_result, memory.run_id, ref)
-    page = evidence.page(row["result"], offset, limit)
-    invocation.show_page(ref, page)
-    return json.dumps({"research_id": ref, **page}, ensure_ascii=False)
 
 
 @function_tool(strict_mode=False, failure_error_function=None)

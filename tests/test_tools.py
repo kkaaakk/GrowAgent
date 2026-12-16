@@ -56,48 +56,32 @@ def test_tool_settings_are_opt_in_and_validated(monkeypatch):
 def test_short_results_already_inline_need_no_reads(monkeypatch):
     invocation = memory(Settings(provider="deepseek", model="fixture"), "manager")
     record = invocation.memory.case.evidence[0]
-    research_id = str(uuid4())
     monkeypatch.setattr(RunMemory, "save", lambda _memory, _records: None)
 
     def unexpected_read(*args, **kwargs):
         pytest.fail("A fully inline result needs no storage read.")
 
     monkeypatch.setattr(RunMemory, "records", unexpected_read)
-    monkeypatch.setattr(tools.runs, "agent_result", unexpected_read)
 
     async def run():
         (preview,) = json.loads(await invocation.collect([record]))
         assert preview["text"] == record.text and preview["next_offset"] is None
-        invocation.memory.specialists[research_id] = "public_web"
-        invocation.show_page(research_id, evidence.page("短专业成果", 0, 900))
-        for tool, ref, key in (
-            (tools.read_evidence, record.id, "id"),
-            (tools.read_research, research_id, "research_id"),
-        ):
-            wrapped = context(tool.name, invocation)
-            assert not tool.is_enabled(wrapped, None)
-            result = await tool.on_invoke_tool(wrapped, json.dumps({"ref": ref}))
-            assert json.loads(result) == {key: ref, "status": "already_inline"}
+        wrapped = context(tools.read_evidence.name, invocation)
+        assert not tools.read_evidence.is_enabled(wrapped, None)
+        result = await tools.read_evidence.on_invoke_tool(
+            wrapped, json.dumps({"ref": record.id})
+        )
+        assert json.loads(result) == {"id": record.id, "status": "already_inline"}
 
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("research", [False, True])
-def test_page_coverage_merges_gaps_and_accepts_more_than_three_reads(
-    monkeypatch, research
-):
+def test_page_coverage_merges_gaps_and_accepts_more_than_three_reads(monkeypatch):
     invocation = memory(Settings(provider="deepseek", model="fixture"), "manager")
     source = invocation.memory.case.evidence[0].model_copy(update={"text": "证" * 450})
-    if research:
-        tool, ref = tools.read_research, str(uuid4())
-        invocation.memory.specialists[ref] = "public_web"
-        monkeypatch.setattr(
-            tools.runs, "agent_result", lambda *_: {"result": source.text}
-        )
-    else:
-        tool, ref = tools.read_evidence, source.id
-        invocation.grant([ref])
-        monkeypatch.setattr(RunMemory, "records", lambda *_: [source])
+    tool, ref = tools.read_evidence, source.id
+    invocation.grant([ref])
+    monkeypatch.setattr(RunMemory, "records", lambda *_: [source])
 
     async def run():
         invocation.show_page(ref, evidence.page(source.text, 0, 80))

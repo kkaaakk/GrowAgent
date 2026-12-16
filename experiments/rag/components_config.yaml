@@ -1,0 +1,87 @@
+experiment:
+  name: components
+  output_dir: .tmp/rag_experiments/components
+  models_dir: .tmp/rag_models
+
+data:
+  knowledge_dir: data/knowledge/public_opinion
+  metadata_path: data/metadata/documents.jsonl
+  dev_benchmark_path: data/benchmark/dev.jsonl
+
+parsing:
+  schema_version: 2
+  docling:
+    artifacts_path: .tmp/rag_models/docling
+    do_ocr: true
+    do_table_structure: true
+    ocr:
+      engine: rapidocr
+      languages: [ch]
+      backend: onnxruntime
+      model_size: small
+    device: cpu
+    num_threads: 8
+
+chunking:
+  schema_version: 1
+  strategy: hybrid
+  hybrid:
+    max_tokens: 480
+    merge_peers: true
+    repeat_table_header: true
+  recursive:
+    chunk_size: 480
+    chunk_overlap: 64
+    separators: ["\n\n", "\n", "。", "；", "，", ",", ".", " ", ""]
+  tokenizer:
+    model_name: BAAI/bge-m3
+    local_path: .tmp/rag_models/bge-m3
+
+embedding:
+  backend: flagembedding
+  model_name: BAAI/bge-m3
+  local_path: .tmp/rag_models/bge-m3
+  revision: e44369c5623cc146f016da906583db4ee0e3488d
+  device: cpu
+  batch_size: 8
+  max_length: 512
+  normalize: true
+  use_fp16: false
+
+milvus:
+  uri: http://127.0.0.1:19530
+  token: ""
+  collection_prefix: por_phase0422
+  analyzer: chinese
+  dense_metric: COSINE
+  dense_index_type: HNSW
+  dense_index_params:
+    M: 16
+    efConstruction: 200
+  dense_search_ef: 128
+  sparse_index_type: SPARSE_INVERTED_INDEX
+  sparse_inverted_index_algo: DAAT_MAXSCORE
+  insert_batch_size: 128
+  consistency_level: Strong
+  timeout_seconds: 30
+
+retrieval:
+  configs: [dense, bm25, hybrid, hybrid_rerank]
+  candidate_k: 20
+  rrf_k: 60
+  top_k: 20
+  # Reserved metadata/expression filter (e.g. file_type == "pdf"); null means off.
+  filter_expr: null
+
+reranker:
+  model_name: BAAI/bge-reranker-v2-m3
+  local_path: .tmp/rag_models/bge-reranker-v2-m3
+  revision: e099d4b9cdbd291b1569d416f19aaa6523570bc3
+  device: cpu
+  use_fp16: false
+  batch_size: 4
+  max_length: 512
+  normalize: true
+
+evaluation:
+  ks: [1, 3, 5, 10, 20]

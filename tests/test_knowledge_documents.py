@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 from por.api import app
-from por.runs import engine
+from por.db import engine
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("POR_TEST_DATABASE_URL"),

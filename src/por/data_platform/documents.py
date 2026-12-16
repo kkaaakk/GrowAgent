@@ -32,9 +32,10 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from por import runs
 from por.config import positive_env
 from por.data_platform.storage import LocalStorage
+from por.db import engine as database_engine
+from por.db import prepare_app_schema
 
 DOCUMENT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
 LABEL_PATTERN = r"^[a-z][a-z0-9_-]{0,63}$"
@@ -165,9 +166,9 @@ def _validate_content(file_type: str, content: bytes) -> None:
 
 @lru_cache(maxsize=4)
 def _prepare(engine: Engine) -> None:
-    with engine.begin() as db:
-        runs.prepare_app_schema(db)
-        _schema.create_all(db)
+    with engine.begin() as session:
+        prepare_app_schema(session)
+        _schema.create_all(session)
 
 
 def _document(db: Connection, document_id: str, *, lock: str | None = None) -> dict:
@@ -189,7 +190,7 @@ class KnowledgeDocuments:
     @classmethod
     def from_env(cls) -> "KnowledgeDocuments":
         return cls(
-            runs.engine(),
+            database_engine(),
             LocalStorage(
                 Path(
                     os.environ.get("POR_KNOWLEDGE_STORAGE_DIR") or ".knowledge-storage"

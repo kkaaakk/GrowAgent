@@ -8,7 +8,7 @@ from typing import TypeVar
 from agents import ModelResponse, OpenAIChatCompletionsModel
 from openai import AsyncOpenAI
 
-from por import runs
+from por import budget
 from por.config import ConfigurationError, Settings
 from por.harness import current_invocation
 
@@ -16,7 +16,6 @@ _CONNECTIONS = {
     "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com"),
     "volcengine": ("ARK_API_KEY", "https://ark.cn-beijing.volces.com/api/v3"),
 }
-THINKING_DISABLED = {"thinking": {"type": "disabled"}}
 T = TypeVar("T")
 
 
@@ -24,7 +23,7 @@ def model_client(settings: Settings) -> AsyncOpenAI:
     key_name, base_url = _CONNECTIONS[settings.provider]
     key = os.environ.get(key_name, "").strip()
     if not key:
-        raise ConfigurationError(f"Set {key_name} before starting a research Run.")
+        raise ConfigurationError(f"Set {key_name} before calling the model.")
     return AsyncOpenAI(
         api_key=key,
         base_url=base_url,
@@ -34,17 +33,25 @@ def model_client(settings: Settings) -> AsyncOpenAI:
 
 
 class ModelMeter:
-    """Meter provider calls inside their recovery boundary, including child Runner calls."""
+    """Meter provider calls against one Run's call and settled-token budgets."""
 
-    def __init__(self, run_id: str, limit: int | None) -> None:
+    def __init__(
+        self,
+        run_id: str,
+        settled_token_limit: int | None,
+        max_model_calls: int | None = None,
+    ) -> None:
         self.run_id = run_id
-        self.limit = limit
+        self.limit = settled_token_limit
+        self.max_model_calls = max_model_calls
         self._inflight: set[asyncio.Task] = set()
         self._closing = False
 
-    async def call(self, component: str, invoke: Callable[[], Awaitable[T]]) -> T:
+    async def call(
+        self, component: str, invoke: Callable[[], Awaitable[T]]
+    ) -> T:
         if self._closing:
-            raise runs.RunCancelled("The invocation is closing.")
+            raise budget.RunCancelled("The invocation is closing.")
         task = asyncio.create_task(self._call(component, invoke))
         self._inflight.add(task)
         try:
@@ -54,12 +61,15 @@ class ModelMeter:
             if task.done():
                 self._inflight.discard(task)
 
-    async def _call(self, component: str, invoke: Callable[[], Awaitable[T]]) -> T:
+    async def _call(
+        self, component: str, invoke: Callable[[], Awaitable[T]]
+    ) -> T:
         context = current_invocation.get()
         call_id = await asyncio.to_thread(
-            runs.admit_model,
+            budget.admit_model,
             self.run_id,
             component,
+            self.max_model_calls,
             self.limit,
             context.id if context else None,
         )
@@ -67,7 +77,7 @@ class ModelMeter:
             result = await invoke()
         except BaseException:
             await asyncio.to_thread(
-                runs.settle_model, self.run_id, call_id, "unconfirmed", None
+                budget.settle_model, self.run_id, call_id, "unconfirmed", None
             )
             raise
 
@@ -84,7 +94,7 @@ class ModelMeter:
             )
         }
         await asyncio.to_thread(
-            runs.settle_model, self.run_id, call_id, "returned", usage
+            budget.settle_model, self.run_id, call_id, "returned", usage
         )
         return result
 

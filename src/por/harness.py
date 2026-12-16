@@ -15,6 +15,7 @@ from por import runs
 from por.config import Settings
 from por.data_platform import evidence
 from por.data_platform.evidence import EvidenceRecord, ResearchCase
+from por.summary import CompactionBoundary, ResearchSummary
 
 
 @dataclass
@@ -44,10 +45,26 @@ class Invocation:
     tools: dict[str, dict] = field(default_factory=dict)
     inline_refs: set[str] = field(default_factory=set)
     _shown_ranges: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
+    research_summary: ResearchSummary | None = None
+    compressed_until: CompactionBoundary | None = None
+    estimated_input_tokens: int | None = None
+    estimate_ratio: float = 1.0
 
     def grant(self, refs: list[str]) -> None:
         self.evidence_ids.update(refs)
         self.memory.evidence_ids.update(refs)
+
+    def reset_visibility(self) -> None:
+        """Drop what earlier messages used to show; L2 rebuilds it from kept messages."""
+        self.inline_refs.clear()
+        self._shown_ranges.clear()
+
+    def record_estimate(self, estimate: int, actual: int) -> None:
+        """Calibrate the local token estimate against real provider Usage."""
+        if estimate <= 0 or actual <= 0:
+            return
+        observed = min(max(actual / estimate, 0.25), 4.0)
+        self.estimate_ratio = round(0.5 * self.estimate_ratio + 0.5 * observed, 3)
 
     def show_page(self, ref: str, page: dict) -> None:
         """Track visible ranges, including out-of-order reads, within this invocation."""

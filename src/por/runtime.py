@@ -12,7 +12,7 @@ from por.brief import BriefRevision, PlanDecision
 from por.config import Settings
 from por.data_platform import evidence
 from por.data_platform.evidence import CaseId, load_case
-from por.harness import HOOKS, RUN_CONFIG, Invocation, RunMemory, bind_invocation
+from por.harness import HOOKS, Invocation, RunMemory, bind_invocation
 from por.images import data_url
 from por.models import THINKING_DISABLED, ModelMeter, model_client
 from por.report import generate_report
@@ -174,14 +174,15 @@ async def research(
     invocation = Invocation(memory, "manager", "manager")
     meter = ModelMeter(run_id, settings.settled_token_limit)
     async with model_client(settings) as client:
+        manager, run_config = build_manager(client, settings, meter)
         try:
             async with bind_invocation(invocation):
                 result = await DBOSRunner.run(
-                    build_manager(client, settings, meter),
+                    manager,
                     f"{question}\n\n已批准的 Research Brief\n{brief['markdown']}",
                     context=invocation,
                     hooks=HOOKS,
-                    run_config=RUN_CONFIG,
+                    run_config=run_config,
                     max_turns=settings.manager_max_turns,
                 )
         finally:

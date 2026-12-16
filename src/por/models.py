@@ -42,10 +42,16 @@ class ModelMeter:
         self._inflight: set[asyncio.Task] = set()
         self._closing = False
 
-    async def call(self, component: str, invoke: Callable[[], Awaitable[T]]) -> T:
+    async def call(
+        self,
+        component: str,
+        invoke: Callable[[], Awaitable[T]],
+        *,
+        estimated_input_tokens: int | None = None,
+    ) -> T:
         if self._closing:
             raise runs.RunCancelled("The invocation is closing.")
-        task = asyncio.create_task(self._call(component, invoke))
+        task = asyncio.create_task(self._call(component, invoke, estimated_input_tokens))
         self._inflight.add(task)
         try:
             # A rejected sibling may unwind the SDK loop while this call is admitted.
@@ -54,7 +60,12 @@ class ModelMeter:
             if task.done():
                 self._inflight.discard(task)
 
-    async def _call(self, component: str, invoke: Callable[[], Awaitable[T]]) -> T:
+    async def _call(
+        self,
+        component: str,
+        invoke: Callable[[], Awaitable[T]],
+        estimated_input_tokens: int | None = None,
+    ) -> T:
         context = current_invocation.get()
         call_id = await asyncio.to_thread(
             runs.admit_model,
@@ -83,6 +94,10 @@ class ModelMeter:
                 ("total_tokens", "total_tokens"),
             )
         }
+        if estimated_input_tokens is not None:
+            usage["estimated_input_tokens"] = estimated_input_tokens
+            if context is not None and usage["input_tokens"] is not None:
+                context.record_estimate(estimated_input_tokens, usage["input_tokens"])
         await asyncio.to_thread(
             runs.settle_model, self.run_id, call_id, "returned", usage
         )
@@ -104,8 +119,15 @@ class MeteredChatModel(OpenAIChatCompletionsModel):
         self._component = component
 
     async def get_response(self, *args, **kwargs) -> ModelResponse:
+        invocation = current_invocation.get()
         invoke = super().get_response
-        return await self._meter.call(self._component, lambda: invoke(*args, **kwargs))
+        return await self._meter.call(
+            self._component,
+            lambda: invoke(*args, **kwargs),
+            estimated_input_tokens=(
+                invocation.estimated_input_tokens if invocation is not None else None
+            ),
+        )
 
 
 def _token_count(value: object) -> int | None:

@@ -1,4 +1,4 @@
-"""Focused PostgreSQL contracts exercised through HTTP commands and real worker processes."""
+﻿"""Focused PostgreSQL contracts exercised through HTTP commands and real worker processes."""
 
 import base64
 import json
@@ -96,6 +96,11 @@ class ReplayProvider:
         self.image_requests = []
         self.plan_questions = []
         self.revision_inputs = []
+        self.l2 = False
+        self.compact_manager = True
+        self.compact_specialist = True
+        self.summary_requests = []
+        self.compacted_manager_inputs = []
 
     def block(self, component):
         self.gate = Gate(component)
@@ -130,6 +135,9 @@ class ReplayProvider:
                 },
                 ensure_ascii=False,
             )
+        elif "压缩成结构化研究摘要" in system:
+            component = "research_summary"
+            content = self.summary_reply(payload)
         elif "根据反馈修改企业舆情研究 Brief" in system:
             component = "brief_revision"
             revision = json.loads(payload["messages"][-1]["content"])
@@ -157,7 +165,9 @@ class ReplayProvider:
             )
         elif "你负责企业突发舆情研究" in system:
             component = "manager_final" if has_tool else "manager_dispatch"
-            if self.long:
+            if self.l2 and self.compact_manager:
+                component, content, functions = self.l2_manager(payload, names)
+            elif self.long:
                 component, content, functions = self.long_manager(payload, names)
             elif has_tool:
                 assert {"research_public_web", "research_knowledge_base"} <= names
@@ -171,7 +181,9 @@ class ReplayProvider:
                 ]
         elif "你负责网络检索" in system:
             component = "public_final" if has_tool else "public_lookup"
-            if self.long:
+            if self.l2 and self.compact_specialist:
+                component, content, functions = self.l2_public(payload, names)
+            elif self.long:
                 component, content, functions = self.long_public(payload, names)
             elif has_tool:
                 assert "search_public_evidence" in names
@@ -271,6 +283,70 @@ class ReplayProvider:
         if component == self.omit_usage:
             del response["usage"]
         return response
+
+    def summary_reply(self, payload):
+        body = json.loads(payload["messages"][-1]["content"])
+        self.summary_requests.append(body)
+        available = body["available_evidence_ids"]
+        ref = next((item for item in available if item.startswith("WEB-")), None)
+        finding = {
+            "statement": "公开材料记录了争议起点。",
+            "evidence_ids": [ref] if ref else [],
+            "research_ids": [],
+            "conditions": "冻结样本时间窗内",
+        }
+        return json.dumps(
+            {
+                "findings": [finding],
+                "completed_tasks": [
+                    {"task": "早期检索", "outcome": "已取得预览", "evidence_ids": [ref] if ref else []}
+                ],
+                "evidence_gaps": [{"gap": "监管回应原文", "needed": "回查 WEB-04"}],
+                "conflicts": [],
+                "pending_tasks": [{"task": "核对日期缺口"}],
+            },
+            ensure_ascii=False,
+        )
+
+    def l2_manager(self, payload, names):
+        messages = json.dumps(payload["messages"], ensure_ascii=False)
+        if "已压缩历史的研究摘要" in messages:
+            self.compacted_manager_inputs.append(payload["messages"])
+            return "manager_compacted_final", "公开事实 [WEB-01] 和合成规程 [KB-01]。", []
+        if not tool_outputs(payload, "research_public_web"):
+            assert {"research_public_web", "research_knowledge_base"} <= names
+            return (
+                "manager_dispatch",
+                None,
+                [
+                    ("research_public_web", {"input": "核对公开事件"}),
+                    ("research_knowledge_base", {"input": "取合成规程"}),
+                ],
+            )
+        if not tool_outputs(payload, "read_evidence"):
+            assert "read_evidence" in names
+            return (
+                "manager_page",
+                None,
+                [("read_evidence", {"ref": "WEB-01", "offset": 0, "limit": 64})],
+            )
+        raise AssertionError("the Manager did not receive a compacted input")
+
+    def l2_public(self, payload, names):
+        if "已压缩历史的研究摘要" in json.dumps(payload["messages"], ensure_ascii=False):
+            assert called_tools(payload["messages"]) == ["read_evidence"]
+            return "l2_public_final", "公开材料核对完成。[WEB-01]", []
+        if not tool_outputs(payload, "search_public_evidence"):
+            assert "search_public_evidence" in names
+            return "l2_public_lookup", None, [("search_public_evidence", {"topic": "all"})]
+        if not tool_outputs(payload, "read_evidence"):
+            assert "read_evidence" in names
+            return (
+                "l2_public_page",
+                None,
+                [("read_evidence", {"ref": "WEB-01", "offset": 80, "limit": 64})],
+            )
+        raise AssertionError("the specialist did not receive a compacted input")
 
     def long_manager(self, payload, names):
         public = tool_outputs(payload, "research_public_web")
@@ -386,6 +462,14 @@ def tool_outputs(payload, name):
     ]
 
 
+def called_tools(messages):
+    return [
+        call["function"]["name"]
+        for message in messages
+        for call in message.get("tool_calls", [])
+    ]
+
+
 def eventually(probe, timeout=28):
     stop = monotonic() + timeout
     while monotonic() < stop:
@@ -426,6 +510,10 @@ class Worker:
 
 @pytest.fixture
 def system(monkeypatch, tmp_path, request):
+    options = getattr(request, "param", False)
+    if not isinstance(options, dict):
+        options = {"long": bool(options)}
+    long_case = bool(options.get("long") or options.get("long_case"))
     original = make_url(os.environ["POR_TEST_DATABASE_URL"])
     name = "por_p2_test_" + uuid4().hex[:12]
     admin = create_engine(original, isolation_level="AUTOCOMMIT")
@@ -437,20 +525,20 @@ def system(monkeypatch, tmp_path, request):
     monkeypatch.setenv("POR_PROVIDER", "deepseek")
     monkeypatch.delenv("POR_MODEL", raising=False)
     monkeypatch.delenv("POR_TOKEN_LIMIT", raising=False)
-    monkeypatch.setenv(
-        "POR_TEST_LONG_REPLAY", "yes" if getattr(request, "param", False) else "no"
-    )
+    monkeypatch.setenv("POR_TEST_LONG_REPLAY", "yes" if long_case else "no")
     monkeypatch.setenv("POR_ENABLE_TAVILY", "false")
     monkeypatch.setenv("POR_MCP_PLUGINS", "")
     monkeypatch.setenv("POR_L1_ENABLED", "true")
     monkeypatch.setenv(
-        "POR_EVIDENCE_PREVIEW_CHARS",
-        "80" if getattr(request, "param", False) else "360",
+        "POR_EVIDENCE_PREVIEW_CHARS", "80" if long_case else "360"
     )
-    monkeypatch.setenv(
-        "POR_RESEARCH_PREVIEW_CHARS",
-        "400" if getattr(request, "param", False) else "900",
-    )
+    monkeypatch.setenv("POR_RESEARCH_PREVIEW_CHARS", "400" if long_case else "900")
+    if "l2_trigger_tokens" in options:
+        monkeypatch.setenv("POR_L2_TRIGGER_TOKENS", str(options["l2_trigger_tokens"]))
+    if "l2_keep_recent_turns" in options:
+        monkeypatch.setenv(
+            "POR_L2_KEEP_RECENT_TURNS", str(options["l2_keep_recent_turns"])
+        )
     monkeypatch.setenv(
         "POR_API_TOKENS",
         json.dumps(
@@ -458,7 +546,10 @@ def system(monkeypatch, tmp_path, request):
         ),
     )
     provider = ReplayProvider()
-    provider.long = getattr(request, "param", False)
+    provider.long = bool(options.get("long"))
+    provider.l2 = bool(options.get("l2"))
+    provider.compact_manager = bool(options.get("compact_manager", True))
+    provider.compact_specialist = bool(options.get("compact_specialist", True))
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -1224,3 +1315,110 @@ def test_phase035_retry_cannot_reset_exhausted_call_allowance(system, monkeypatc
     assert provider.calls["report"] == 1
     native_terminal(http, run_id)
     assert retry(http, run_id, "budget-retry-again").status_code == 409
+
+
+L2 = {"l2": True, "l2_trigger_tokens": 1, "l2_keep_recent_turns": 1}
+MANAGER_L2 = {**L2, "compact_specialist": False}
+SPECIALIST_L2 = {**L2, "compact_manager": False, "long_case": True}
+
+
+def summary_receipts(record):
+    return [
+        receipt
+        for receipt in record["usage"]["receipts"]
+        if receipt["component"] == "research_summary"
+    ]
+
+
+@pytest.mark.parametrize("system", [MANAGER_L2], indirect=True)
+def test_phase036_manager_summary_replays_without_a_second_model_call(system):
+    http, provider, worker = system
+    gate = provider.block("manager_compacted_final")
+    run_id = submit(http, "p36-l2-commit")["id"]
+    approval = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, approval["version"]).status_code == 202
+    assert gate.entered.wait(20)
+
+    committed = [
+        step
+        for step in runs.client().list_workflow_steps(run_id)
+        if step["function_name"] == "por.research_summary" and not step.get("error")
+    ]
+    assert len(committed) == 1
+    worker.kill()
+    gate.release.set()
+    worker.start()
+
+    finished = wait_for(http, run_id, "completed")
+    assert provider.calls["research_summary"] == 1
+    assert len(provider.summary_requests) == 1
+    assert provider.calls["manager_compacted_final"] == 2
+    assert provider.compacted_manager_inputs and all(
+        called_tools(messages) == ["read_evidence"]
+        for messages in provider.compacted_manager_inputs
+    )
+    receipts = summary_receipts(finished)
+    assert len(receipts) == 1 and receipts[0]["status"] == "returned"
+    assert receipts[0]["estimated_input_tokens"] > 0
+    assert receipts[0]["input_tokens"] == 12 and receipts[0]["invocation_id"]
+    assert len(finished["research"]["evidence"]) == 7
+
+
+@pytest.mark.parametrize("system", [MANAGER_L2], indirect=True)
+def test_phase036_manager_summary_regenerates_before_its_commit(system):
+    http, provider, worker = system
+    gate = provider.block("research_summary")
+    run_id = submit(http, "p36-l2-regen")["id"]
+    approval = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, approval["version"]).status_code == 202
+    assert gate.entered.wait(20)
+    worker.kill()
+    gate.release.set()
+    worker.start()
+
+    finished = wait_for(http, run_id, "completed")
+    assert provider.calls["research_summary"] == 2
+    assert len(provider.summary_requests) == 2
+    receipts = summary_receipts(finished)
+    assert len(receipts) == 2
+    assert sorted(receipt["status"] for receipt in receipts) == [
+        "returned",
+        "unconfirmed",
+    ]
+    assert finished["usage"]["models_unconfirmed"] >= 1
+    assert any(
+        step["function_name"] == "por.research_summary" and not step.get("error")
+        for step in runs.client().list_workflow_steps(run_id)
+    )
+    assert len(provider.compacted_manager_inputs) == 1
+
+
+@pytest.mark.parametrize("system", [SPECIALIST_L2], indirect=True)
+def test_phase036_specialist_compaction_recovers_as_one_agent_step(system):
+    http, provider, worker = system
+    gate = provider.block("l2_public_final")
+    run_id = submit(http, "p36-l2-specialist")["id"]
+    approval = wait_for(http, run_id, "awaiting_approval")["pending"]
+    assert decide(http, run_id, approval["version"]).status_code == 202
+    assert gate.entered.wait(25)
+    worker.kill()
+    gate.release.set()
+    worker.start()
+
+    finished = wait_for(http, run_id, "completed")
+    steps = runs.client().list_workflow_steps(run_id)
+    assert not any(step["function_name"] == "por.research_summary" for step in steps)
+    assert any(
+        step["function_name"] == "por.specialist" and not step.get("error")
+        for step in steps
+    )
+    assert provider.calls["knowledge_lookup"] == provider.calls["knowledge_final"] == 1
+    assert provider.calls["l2_public_lookup"] == 2
+    assert provider.calls["l2_public_final"] == 2
+    assert provider.calls["research_summary"] == 2
+    public = [row for row in finished["agent_calls"] if row["role"] == "public_web"]
+    assert {row["status"] for row in public} == {"completed", "unconfirmed"}
+    receipts = summary_receipts(finished)
+    assert len(receipts) == 2 and all(receipt["invocation_id"] for receipt in receipts)
+    assert len(finished["research"]["evidence"]) == 7
+

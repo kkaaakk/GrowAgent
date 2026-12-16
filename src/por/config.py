@@ -30,6 +30,10 @@ class Settings(BaseModel):
     max_tool_calls: PositiveInt = 16
     max_search_calls: PositiveInt = 8
     l1_enabled: bool = True
+    l2_enabled: bool = True
+    l2_trigger_tokens: PositiveInt = 8192
+    l2_keep_recent_turns: PositiveInt = 3
+    l2_summary_target_tokens: PositiveInt = 1500
     evidence_preview_chars: int = Field(default=360, ge=64, le=1600)
     research_preview_chars: int = Field(default=900, ge=64, le=2400)
     tavily_enabled: bool = False
@@ -86,6 +90,10 @@ class Settings(BaseModel):
             max_tool_calls=positive_env("POR_MAX_TOOL_CALLS", 16),
             max_search_calls=positive_env("POR_MAX_SEARCH_CALLS", 8),
             l1_enabled=flag_env("POR_L1_ENABLED", True),
+            l2_enabled=flag_env("POR_L2_ENABLED", True),
+            l2_trigger_tokens=positive_env("POR_L2_TRIGGER_TOKENS", 8192),
+            l2_keep_recent_turns=positive_env("POR_L2_KEEP_RECENT_TURNS", 3),
+            l2_summary_target_tokens=positive_env("POR_L2_SUMMARY_TARGET_TOKENS", 1500),
             evidence_preview_chars=evidence_preview,
             research_preview_chars=research_preview,
             tavily_enabled=flag_env("POR_ENABLE_TAVILY", False),

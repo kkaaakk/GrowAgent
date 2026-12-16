@@ -4,7 +4,7 @@ import asyncio
 import json
 from dataclasses import replace
 
-from agents import Agent, FunctionTool, ModelSettings
+from agents import Agent, FunctionTool, ModelSettings, RunConfig
 from agents.exceptions import AgentsException
 from agents.tool_context import ToolContext
 from dbos import DBOS
@@ -12,8 +12,9 @@ from openai import AsyncOpenAI
 
 from por import runs
 from por.config import Settings
+from por.context import ResearchCompactor
 from por.data_platform.evidence import page
-from por.harness import HOOKS, Invocation, bind_invocation
+from por.harness import HOOKS, RUN_CONFIG, Invocation, bind_invocation
 from por.models import THINKING_DISABLED, MeteredChatModel, ModelMeter
 from por.plugins import public_mcp_tools
 from por.tools import (
@@ -41,12 +42,15 @@ class SpecialistExecutionError(AgentsException):
 
 def build_manager(
     client: AsyncOpenAI, settings: Settings, meter: ModelMeter
-) -> Agent[Invocation]:
+) -> tuple[Agent[Invocation], RunConfig]:
     model_settings = ModelSettings(
         max_tokens=settings.agent_output_tokens,
         temperature=settings.temperature,
         preserve_raw_usage=True,
         extra_body=THINKING_DISABLED,
+    )
+    run_config = replace(
+        RUN_CONFIG, call_model_input_filter=ResearchCompactor(client, settings, meter)
     )
     web_tools = [search_public_evidence, read_evidence]
     if settings.tavily_enabled:
@@ -74,29 +78,39 @@ def build_manager(
         model_settings=model_settings,
         tools=[search_knowledge_evidence, read_evidence],
     )
-    return Agent[Invocation](
+    manager = Agent[Invocation](
         name="manager",
         instructions=MANAGER_INSTRUCTIONS,
         model=MeteredChatModel(client, settings.model, meter, "manager"),
         model_settings=model_settings,
         tools=[
             _specialist(
-                web, "research_public_web", "核对公开报道与监管发布。", settings
+                web,
+                "research_public_web",
+                "核对公开报道与监管发布。",
+                settings,
+                run_config,
             ),
             _specialist(
                 knowledge,
                 "research_knowledge_base",
                 "查找合成规程与建议依据。",
                 settings,
+                run_config,
             ),
             read_evidence,
             read_research,
         ],
     )
+    return manager, run_config
 
 
 def _specialist(
-    agent: Agent[Invocation], name: str, description: str, settings: Settings
+    agent: Agent[Invocation],
+    name: str,
+    description: str,
+    settings: Settings,
+    run_config: RunConfig,
 ) -> FunctionTool:
     def native(candidate):
         return candidate.as_tool(
@@ -104,6 +118,7 @@ def _specialist(
             tool_description=description,
             max_turns=settings.specialist_max_turns,
             hooks=HOOKS,
+            run_config=run_config,
             failure_error_function=None,
         )
 

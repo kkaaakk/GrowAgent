@@ -1,0 +1,145 @@
+{
+  "experiment_id": "phase04-routing-C-20261217T140909",
+  "module": "routing",
+  "strategy": "C",
+  "strategy_definition": "router_direct",
+  "dataset_name": "routing-v1",
+  "dataset_version": "routing-v1",
+  "dataset_fingerprint": "32e4989252a9821260c88c523849b305a46d7069e5943c2221712fde8193546a",
+  "model_id": "qwen-plus",
+  "router_model": "qwen-flash",
+  "summary_model": "qwen-flash",
+  "memory_model": "qwen-flash",
+  "git_commit": "88a8ccd8ae679cf6597186502216dab1528c874d",
+  "started_at": "2026-12-17T14:09:09+08:00",
+  "finished_at": "2026-12-17T14:10:05+08:00",
+  "price_table": {
+    "qwen-plus": {
+      "input": 0.8,
+      "output": 2.0
+    },
+    "qwen-flash": {
+      "input": 0.15,
+      "output": 1.5
+    }
+  },
+  "price_note": "CNY per million tokens, DashScope 2026-12-16 Beijing non-thinking; qwen-plus input 0.8/output 2.0, qwen-flash input 0.15/output 1.5; cached tokens recorded separately and costed at full input price.",
+  "config": {
+    "database_url": "postgresql+psycopg://por:por-local-dev@127.0.0.1:55493/grow_phase04_routing",
+    "workspace": "C:\\codex_workspace\\Public Opinion Research V2\\.tmp\\phase04\\routing\\C\\workspace",
+    "user": "route_c2",
+    "collection": "grow_knowledge_phase04_routing_c",
+    "forced_manager_entry": false,
+    "composite_runs": true,
+    "limit": null
+  },
+  "documents": [
+    {
+      "path": "alice/机器学习课程笔记.md",
+      "title": "机器学习课程笔记",
+      "document_id": "d22ff0779a3f4f0f8ae441b0bafbb0e0",
+      "status": "ready",
+      "chunks": 4,
+      "duplicate": true
+    },
+    {
+      "path": "alice/PulseFlow项目设计.md",
+      "title": "PulseFlow 核心设计",
+      "document_id": "ac3b7e089836437e83db9e1dd5466bd8",
+      "status": "ready",
+      "chunks": 4,
+      "duplicate": true
+    },
+    {
+      "path": "alice/数据分析实习简历.pdf",
+      "title": "数据分析实习简历",
+      "document_id": "f737de1230284c0da44a5c4fca927cfa",
+      "status": "ready",
+      "chunks": 3,
+      "duplicate": true
+    },
+    {
+      "path": "alice/学习计划.txt",
+      "title": "学习计划",
+      "document_id": "4199afa5c1c147d4b6746074847022c3",
+      "status": "ready",
+      "chunks": 1,
+      "duplicate": true
+    }
+  ],
+  "runs": 2,
+  "summary": {
+    "single": {
+      "runs": 1,
+      "completed_runs": 1,
+      "failed_runs": 0,
+      "routing_accuracy": 1.0,
+      "task_completion_rate": 1.0,
+      "dual_delegation_rate": null,
+      "evidence_used_rate": 1.0,
+      "model_calls_mean": 4.0,
+      "business_calls_mean": 2.0,
+      "router_calls_mean": 1.0,
+      "memory_calls_mean": 1.0,
+      "tool_calls_mean": 1.0,
+      "handoff_mean": 0,
+      "agent_as_tool_mean": 0,
+      "router_tokens_total": 191,
+      "router_cost_cny": 4.1e-05,
+      "total_tokens": 8278,
+      "business_tokens": 6610,
+      "router_tokens": 191,
+      "memory_tokens": 1477,
+      "cached_tokens": 2624,
+      "cost_cny": 0.006294,
+      "response_ms": {
+        "mean": 36997.0,
+        "p50": 36997.0,
+        "p95": 36997.0,
+        "count": 1
+      },
+      "full_ms": {
+        "mean": 39084.0,
+        "p50": 39084.0,
+        "p95": 39084.0,
+        "count": 1
+      }
+    },
+    "composite": {
+      "runs": 1,
+      "completed_runs": 1,
+      "failed_runs": 0,
+      "routing_accuracy": 0.0,
+      "task_completion_rate": 1.0,
+      "dual_delegation_rate": 0.0,
+      "evidence_used_rate": 0.0,
+      "model_calls_mean": 3.0,
+      "business_calls_mean": 1.0,
+      "router_calls_mean": 1.0,
+      "memory_calls_mean": 1.0,
+      "tool_calls_mean": 0,
+      "handoff_mean": 0,
+      "agent_as_tool_mean": 0,
+      "router_tokens_total": 198,
+      "router_cost_cny": 4.2e-05,
+      "total_tokens": 4957,
+      "business_tokens": 3039,
+      "router_tokens": 198,
+      "memory_tokens": 1720,
+      "cached_tokens": 2240,
+      "cost_cny": 0.003682,
+      "response_ms": {
+        "mean": 12948.0,
+        "p50": 12948.0,
+        "p95": 12948.0,
+        "count": 1
+      },
+      "full_ms": {
+        "mean": 15295.0,
+        "p50": 15295.0,
+        "p95": 15295.0,
+        "count": 1
+      }
+    }
+  }
+}

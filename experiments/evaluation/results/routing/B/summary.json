@@ -1,0 +1,74 @@
+{
+  "single": {
+    "runs": 12,
+    "completed_runs": 12,
+    "failed_runs": 0,
+    "routing_accuracy": 1.0,
+    "task_completion_rate": 0.75,
+    "dual_delegation_rate": null,
+    "evidence_used_rate": 0.6667,
+    "model_calls_mean": 3.417,
+    "business_calls_mean": 2.417,
+    "router_calls_mean": 0,
+    "memory_calls_mean": 1.0,
+    "tool_calls_mean": 0.417,
+    "handoff_mean": 1.0,
+    "agent_as_tool_mean": 0,
+    "router_tokens_total": 0,
+    "router_cost_cny": 0.0,
+    "total_tokens": 114038,
+    "business_tokens": 89028,
+    "router_tokens": 0,
+    "memory_tokens": 25010,
+    "cached_tokens": 60928,
+    "cost_cny": 0.092358,
+    "response_ms": {
+      "mean": 29728.33,
+      "p50": 26204.0,
+      "p95": 57854.0,
+      "count": 12
+    },
+    "full_ms": {
+      "mean": 31408.75,
+      "p50": 27787.0,
+      "p95": 60075.0,
+      "count": 12
+    }
+  },
+  "context": {
+    "runs": 4,
+    "completed_runs": 4,
+    "failed_runs": 0,
+    "routing_accuracy": 1.0,
+    "task_completion_rate": 1.0,
+    "dual_delegation_rate": null,
+    "evidence_used_rate": null,
+    "model_calls_mean": 2.5,
+    "business_calls_mean": 1.5,
+    "router_calls_mean": 0,
+    "memory_calls_mean": 1.0,
+    "tool_calls_mean": 0,
+    "handoff_mean": 0.5,
+    "agent_as_tool_mean": 0,
+    "router_tokens_total": 0,
+    "router_cost_cny": 0.0,
+    "total_tokens": 22263,
+    "business_tokens": 15669,
+    "router_tokens": 0,
+    "memory_tokens": 6594,
+    "cached_tokens": 9408,
+    "cost_cny": 0.016877,
+    "response_ms": {
+      "mean": 12455.0,
+      "p50": 17114.0,
+      "p95": 20220.0,
+      "count": 4
+    },
+    "full_ms": {
+      "mean": 14090.75,
+      "p50": 18666.0,
+      "p95": 22284.0,
+      "count": 4
+    }
+  }
+}

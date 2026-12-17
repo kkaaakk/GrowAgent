@@ -223,6 +223,75 @@ class KnowledgeIndex:
         )
         client.delete(collection_name=self.collection, filter=expr)
 
+    OUTPUT_FIELDS = [
+        "chunk_id",
+        "document_id",
+        "text",
+        "chunk_index",
+        "file_type",
+        "locator",
+        "metadata",
+    ]
+
+    def search_dense(
+        self,
+        user_id: str,
+        query_vector: np.ndarray,
+        *,
+        candidate_k: int | None = None,
+    ) -> dict:
+        """Dense-only recall for evaluation; uses the same owner filter."""
+        client = self.ensure_collection()
+        limit = int(candidate_k or self.candidate_k)
+        started = perf_counter()
+        expr = f'user_id == "{_escape(user_id)}"'
+        vector = np.asarray(query_vector, dtype=np.float32)
+        result = client.search(
+            collection_name=self.collection,
+            data=[[float(value) for value in vector]],
+            anns_field="dense_vector",
+            search_params={"metric_type": "COSINE", "params": {"ef": 128}},
+            limit=limit,
+            filter=expr,
+            output_fields=self.OUTPUT_FIELDS,
+        )
+        hits = _normalize_hits(result[0] if result else [])
+        return {
+            "results": hits,
+            "candidate_count": limit,
+            "search_ms": round((perf_counter() - started) * 1000, 3),
+            "filter": expr,
+        }
+
+    def search_bm25(
+        self,
+        user_id: str,
+        query_text: str,
+        *,
+        candidate_k: int | None = None,
+    ) -> dict:
+        """BM25-only recall for evaluation; uses the same owner filter."""
+        client = self.ensure_collection()
+        limit = int(candidate_k or self.candidate_k)
+        started = perf_counter()
+        expr = f'user_id == "{_escape(user_id)}"'
+        result = client.search(
+            collection_name=self.collection,
+            data=[query_text],
+            anns_field="sparse",
+            search_params={"metric_type": "BM25", "params": {}},
+            limit=limit,
+            filter=expr,
+            output_fields=self.OUTPUT_FIELDS,
+        )
+        hits = _normalize_hits(result[0] if result else [])
+        return {
+            "results": hits,
+            "candidate_count": limit,
+            "search_ms": round((perf_counter() - started) * 1000, 3),
+            "filter": expr,
+        }
+
     def search(
         self,
         user_id: str,
@@ -258,15 +327,7 @@ class KnowledgeIndex:
             reqs=[dense, sparse],
             ranker=RRFRanker(k=int(rrf_k or self.rrf_k)),
             limit=limit,
-            output_fields=[
-                "chunk_id",
-                "document_id",
-                "text",
-                "chunk_index",
-                "file_type",
-                "locator",
-                "metadata",
-            ],
+            output_fields=self.OUTPUT_FIELDS,
         )
         hits = _normalize_hits(result[0] if result else [])
         return {

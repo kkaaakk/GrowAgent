@@ -4,8 +4,36 @@ import asyncio
 
 import pytest
 
-from por.budget import Budget, BudgetExceeded
+from por.budget import Budget, BudgetExceeded, tokens
 from por.config import Settings
+
+
+def test_tokens_preserves_provider_cache_hits():
+    assert tokens(
+        {
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "total_tokens": 12,
+            "prompt_tokens_details": {"cached_tokens": 4},
+        }
+    ) == {
+        "input_tokens": 10,
+        "output_tokens": 2,
+        "total_tokens": 12,
+        "cached_tokens": 4,
+    }
+    assert tokens(
+        {
+            "input_tokens": 5,
+            "output_tokens": 1,
+            "total_tokens": 6,
+            "input_tokens_details": {"cached_tokens": 2},
+        }
+    )["cached_tokens"] == 2
+    assert tokens(
+        {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6, "prompt_cache_hit_tokens": 3}
+    )["cached_tokens"] == 3
+    assert "cached_tokens" not in tokens({"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6})
 
 
 def test_concurrent_admission_is_shared_and_atomic():

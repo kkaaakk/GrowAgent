@@ -1,0 +1,246 @@
+{
+  "runs": 14,
+  "total_tokens": 301672,
+  "persisted_total_tokens": 301672,
+  "returned_total_tokens": 272577,
+  "memory_auxiliary_tokens": 29095,
+  "business_model_calls_returned": 63,
+  "persisted_model_calls": 77,
+  "auxiliary_memory_calls": 14,
+  "tokens_by_bucket": {
+    "business": 268636,
+    "router": 3941,
+    "summary": 0,
+    "memory": 29095,
+    "other": 0
+  },
+  "calls_by_bucket": {
+    "business": 49,
+    "router": 14,
+    "summary": 0,
+    "memory": 14,
+    "other": 0
+  },
+  "business_share": 0.8905,
+  "router_share": 0.0131,
+  "memory_share": 0.0964,
+  "cached_tokens": 0,
+  "estimated_cost_cny": 0.244727,
+  "model_calls_total": 77,
+  "tool_calls_total": 34,
+  "search_calls_total": 9,
+  "max_search_calls_single_run": 2,
+  "search_limit_errors": 0,
+  "runs_with_search_calls": [
+    {
+      "name": "A-learning-retrieval",
+      "search_calls": 1
+    },
+    {
+      "name": "B-career-retrieval",
+      "search_calls": 1
+    },
+    {
+      "name": "C-manager",
+      "search_calls": 2
+    },
+    {
+      "name": "E-isolation",
+      "search_calls": 1
+    },
+    {
+      "name": "E-auto-save-disabled",
+      "search_calls": 1
+    },
+    {
+      "name": "E-explicit-save",
+      "search_calls": 2
+    },
+    {
+      "name": "G-auto-distill-decision",
+      "search_calls": 1
+    }
+  ],
+  "failed_tool_calls": [
+    {
+      "name": "B-wiki-save",
+      "failed_tools": [
+        {
+          "agent": "manager",
+          "name": "write_file"
+        },
+        {
+          "agent": "manager",
+          "name": "write_file"
+        }
+      ]
+    },
+    {
+      "name": "C-manager",
+      "failed_tools": [
+        {
+          "agent": "manager",
+          "name": "write_file"
+        }
+      ]
+    }
+  ],
+  "memory_update_ms_total": 68077,
+  "active_ms_total": 451572,
+  "response_ms_total": 383495,
+  "memory_update_share_of_active_ms": 0.1508,
+  "top_runs": [
+    {
+      "name": "B-wiki-save",
+      "total_tokens": 53022,
+      "business_tokens": 49970,
+      "router_tokens": 746,
+      "memory_tokens": 2306,
+      "model_calls": 7,
+      "tool_calls": 4,
+      "search_calls": 0,
+      "failed_tools": [
+        {
+          "agent": "manager",
+          "name": "write_file"
+        },
+        {
+          "agent": "manager",
+          "name": "write_file"
+        }
+      ],
+      "response_ms": 72716,
+      "memory_update_ms": 4145
+    },
+    {
+      "name": "C-manager",
+      "total_tokens": 52247,
+      "business_tokens": 50090,
+      "router_tokens": 238,
+      "memory_tokens": 1919,
+      "model_calls": 12,
+      "tool_calls": 8,
+      "search_calls": 2,
+      "failed_tools": [
+        {
+          "agent": "manager",
+          "name": "write_file"
+        }
+      ],
+      "response_ms": 91579,
+      "memory_update_ms": 5461
+    },
+    {
+      "name": "E-explicit-save",
+      "total_tokens": 43777,
+      "business_tokens": 41515,
+      "router_tokens": 177,
+      "memory_tokens": 2085,
+      "model_calls": 8,
+      "tool_calls": 5,
+      "search_calls": 2,
+      "failed_tools": [],
+      "response_ms": 37476,
+      "memory_update_ms": 9778
+    },
+    {
+      "name": "G-auto-distill-decision",
+      "total_tokens": 29068,
+      "business_tokens": 26407,
+      "router_tokens": 181,
+      "memory_tokens": 2480,
+      "model_calls": 7,
+      "tool_calls": 4,
+      "search_calls": 1,
+      "failed_tools": [],
+      "response_ms": 23898,
+      "memory_update_ms": 7191
+    },
+    {
+      "name": "B-career-retrieval",
+      "total_tokens": 28893,
+      "business_tokens": 26734,
+      "router_tokens": 192,
+      "memory_tokens": 1967,
+      "model_calls": 7,
+      "tool_calls": 4,
+      "search_calls": 1,
+      "failed_tools": [],
+      "response_ms": 30095,
+      "memory_update_ms": 2467
+    },
+    {
+      "name": "D-cross-session-update",
+      "total_tokens": 16681,
+      "business_tokens": 13777,
+      "router_tokens": 488,
+      "memory_tokens": 2416,
+      "model_calls": 5,
+      "tool_calls": 2,
+      "search_calls": 0,
+      "failed_tools": [],
+      "response_ms": 21404,
+      "memory_update_ms": 4693
+    },
+    {
+      "name": "A-wiki-save",
+      "total_tokens": 16652,
+      "business_tokens": 14724,
+      "router_tokens": 507,
+      "memory_tokens": 1421,
+      "model_calls": 5,
+      "tool_calls": 2,
+      "search_calls": 0,
+      "failed_tools": [],
+      "response_ms": 14848,
+      "memory_update_ms": 1668
+    },
+    {
+      "name": "A-wiki-verify",
+      "total_tokens": 13286,
+      "business_tokens": 11165,
+      "router_tokens": 355,
+      "memory_tokens": 1766,
+      "model_calls": 4,
+      "tool_calls": 1,
+      "search_calls": 0,
+      "failed_tools": [],
+      "response_ms": 7976,
+      "memory_update_ms": 1727
+    }
+  ],
+  "known_runs_persisted_tokens": {
+    "A-learning-retrieval": 7819,
+    "A-wiki-save": 16652,
+    "A-wiki-verify": 13286,
+    "B-career-retrieval": 28893,
+    "B-wiki-save": 53022,
+    "C-manager": 52247,
+    "D-cross-session-read": 8178,
+    "D-cross-session-update": 16681,
+    "E-isolation": 7864,
+    "E-auto-save-disabled": 11693,
+    "E-explicit-save": 43777,
+    "F-ordinary-concept": 4814,
+    "G-auto-distill-decision": 29068,
+    "H-candidate": 7678
+  },
+  "known_runs_returned_tokens": {
+    "A-learning-retrieval": 6665,
+    "A-wiki-save": 15231,
+    "A-wiki-verify": 11520,
+    "B-career-retrieval": 26926,
+    "B-wiki-save": 50716,
+    "C-manager": 50328,
+    "D-cross-session-read": 6171,
+    "D-cross-session-update": 14265,
+    "E-isolation": 6744,
+    "E-auto-save-disabled": 8735,
+    "E-explicit-save": 41692,
+    "F-ordinary-concept": 2808,
+    "G-auto-distill-decision": 26588,
+    "H-candidate": 4188
+  },
+  "hits_3_search_limit": 0,
+  "max_turns_errors": 0
+}

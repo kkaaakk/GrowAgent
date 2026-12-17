@@ -1,0 +1,18 @@
+{
+  "name": "memory-v1",
+  "version": "memory-v1",
+  "description": "Frozen Phase 02 Memory comparison (A1/E/F core, A0/B/C/D boundary), verified from historical artifacts.",
+  "frozen": true,
+  "records": "comparison.json",
+  "created_at": "2026-12-17T11:27:30+08:00",
+  "rows": 7,
+  "fingerprint": "1aae5d5569bb9ad5760d6d20a2c3b145cb2b9565a7e90fb2e0cbe5f8ccc5e7c4",
+  "files": [
+    {
+      "path": "comparison.json",
+      "sha256": "25c2003df53b0bbbcccdfd063f3285705e79b0660568a85af4c5726dd011a1e9",
+      "bytes": 5215
+    }
+  ],
+  "file_count": 1
+}

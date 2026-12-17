@@ -1,0 +1,62 @@
+{
+ "background": {
+  "result": "你在苏州做Java后端，工龄两年；学习习惯是先画时序图再研读源码。当前聚焦分布式事务（尤其跨库场景），正备战支付后端岗位。",
+  "usage": {
+   "completion_tokens": 42,
+   "prompt_tokens": 446,
+   "total_tokens": 488,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1430
+ },
+ "career": {
+  "result": "恭喜收到支付公司技术二面！建议立即复盘一面问题，重点准备分布式事务（尤其跨库场景）、幂等设计（如海盐项目）、CAS/AQS/volatile原理，并用时序图梳理关键流程。需要我帮你设计二面模拟题或时序图模板吗？",
+  "usage": {
+   "completion_tokens": 64,
+   "prompt_tokens": 450,
+   "total_tokens": 514,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1703
+ },
+ "recent": {
+  "result": "请画出TCC模式下“支付+扣库存”跨库操作的时序图，标注Try/Confirm/Cancel各阶段对数据库的写操作及异常回滚路径。",
+  "usage": {
+   "completion_tokens": 40,
+   "prompt_tokens": 450,
+   "total_tokens": 490,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1205
+ },
+ "project": {
+  "result": "项目名是“海盐订单项目”，技术方案为用数据库唯一键实现幂等。",
+  "usage": {
+   "completion_tokens": 20,
+   "prompt_tokens": 446,
+   "total_tokens": 466,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 693
+ },
+ "unknown": {
+  "result": "你尚未告知期望年薪。请提供具体数字，我才能据此计算合理谈薪底线。",
+  "usage": {
+   "completion_tokens": 20,
+   "prompt_tokens": 448,
+   "total_tokens": 468,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 717
+ }
+}

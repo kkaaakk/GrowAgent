@@ -10,6 +10,9 @@ __pycache__/
 .env.*
 .runs/
 .knowledge-storage/
+.workspace/
 .tmp/
 build/
 dist/
+
+.grow-memory/

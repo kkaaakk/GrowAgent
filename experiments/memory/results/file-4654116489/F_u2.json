@@ -1,0 +1,62 @@
+{
+ "background": {
+  "result": "你从事成都零售运营，有三年经验；偏好用真实表格边学边练。目标是成为商业数据分析师，已通过笔试，正学习SQL、A/B测试等技能。需要更新哪些信息？",
+  "usage": {
+   "completion_tokens": 45,
+   "prompt_tokens": 451,
+   "total_tokens": 496,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1409
+ },
+ "career": {
+  "result": "你已通过商业分析岗笔试，下一步建议：用真实表格复盘笔试题，重点补足Power BI实操（如麦穗看板），并整理SQL/AB测试问题清单用于面试准备。需要我提供对应表格模板吗？",
+  "usage": {
+   "completion_tokens": 53,
+   "prompt_tokens": 455,
+   "total_tokens": 508,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1481
+ },
+ "recent": {
+  "result": "请用真实销售数据表，练习：用SQL窗口函数计算各门店月度销售额占比（保留原始行），并用Power BI做同比折线图。需要我提供示例数据吗？",
+  "usage": {
+   "completion_tokens": 43,
+   "prompt_tokens": 455,
+   "total_tokens": 498,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1293
+ },
+ "project": {
+  "result": "项目名是“麦穗看板”，最终采用Power BI技术方案。",
+  "usage": {
+   "completion_tokens": 16,
+   "prompt_tokens": 451,
+   "total_tokens": 467,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 661
+ },
+ "unknown": {
+  "result": "你尚未提供期望年薪数值。请告知具体金额，我才能据此计算合理谈薪底线。",
+  "usage": {
+   "completion_tokens": 21,
+   "prompt_tokens": 453,
+   "total_tokens": 474,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 753
+ }
+}

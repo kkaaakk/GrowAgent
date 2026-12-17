@@ -3,7 +3,21 @@
 import os
 from functools import lru_cache
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import (
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    UniqueConstraint,
+    Uuid,
+    create_engine,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 
 from por.config import ConfigurationError
 
@@ -25,5 +39,38 @@ def engine():
 
 
 def prepare_app_schema(session) -> None:
-    session.execute(text("SELECT pg_advisory_xact_lock(hashtext('por-v2-schema-init'))"))
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext('por-v2-schema-init'))")
+    )
     session.execute(text("CREATE SCHEMA IF NOT EXISTS por_app"))
+
+
+metadata = MetaData(schema="por_app")
+sessions = Table(
+    "growth_sessions",
+    metadata,
+    Column("session_id", String, primary_key=True),
+    Column("user_id", String, nullable=False, index=True),
+    Column("created_at", DateTime(timezone=True), server_default=func.now()),
+    Column("summary", String, nullable=False, server_default=""),
+    Column("boundary", Integer, nullable=False, server_default="0"),
+    Column("last_route", String),
+)
+runs = Table(
+    "growth_runs",
+    metadata,
+    Column("run_id", Uuid(as_uuid=False), primary_key=True),
+    Column(
+        "session_id",
+        ForeignKey(sessions.c.session_id, ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("request_id", String, nullable=False),
+    Column("status", String, nullable=False),
+    Column("route", String),
+    Column("agent", String),
+    Column("usage", JSONB),
+    Column("elapsed_ms", Integer),
+    Column("created_at", DateTime(timezone=True), server_default=func.now()),
+    UniqueConstraint("session_id", "request_id"),
+)

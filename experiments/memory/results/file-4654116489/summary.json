@@ -1,0 +1,55 @@
+{
+ "group": "F",
+ "updates": 100,
+ "update_llm": {
+  "n": 100,
+  "inp": 111910,
+  "out": 23754,
+  "total": 135664,
+  "cached": null,
+  "hit_calls": null,
+  "rate": null,
+  "full": 0.0524175,
+  "actual": null
+ },
+ "answer": {
+  "n": 25,
+  "inp": 11255,
+  "out": 968,
+  "total": 12223,
+  "cached": 0,
+  "hit_calls": 0,
+  "rate": 0.0,
+  "full": 0.01094,
+  "actual": 0.01094
+ },
+ "read_tokens_each": 358.2,
+ "read_tokens_total": 8955,
+ "cumulative_tokens": 147887,
+ "yuan": 0.0633575,
+ "update_ms": [
+  2260,
+  3411
+ ],
+ "answer_ms": [
+  1293,
+  1555
+ ],
+ "file_chars": [
+  429,
+  381,
+  468
+ ],
+ "file_tokens": [
+  322,
+  303,
+  353
+ ],
+ "users": [
+  "u1",
+  "u2",
+  "u3",
+  "u4",
+  "u5"
+ ]
+}

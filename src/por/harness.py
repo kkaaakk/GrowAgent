@@ -2,16 +2,13 @@
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
-from uuid import uuid4
 
-import httpx
 from agents import RunHooks
 from agents.tool_context import ToolContext
 
-from por import budget, db
+from por import db
+from por.budget import Budget
 from por.config import Settings
 from por.data_platform import evidence
 from por.data_platform.evidence import EvidenceRecord
@@ -21,11 +18,26 @@ from por.data_platform.evidence import EvidenceRecord
 class RunMemory:
     run_id: str
     settings: Settings
+    user_id: str
+    session_id: str
+    budget: Budget = field(init=False)
+    handed_off: bool = False
+    delegated: set[str] = field(default_factory=set)
+    events: asyncio.Queue | None = None
     evidence_ids: set[str] = field(default_factory=set)
+
+    def __post_init__(self):
+        self.budget = Budget(self.settings)
+
+    def emit(self, event, **payload):
+        if self.events is not None:
+            self.events.put_nowait((event, payload))
 
     def records(self, refs: list[str]) -> list[EvidenceRecord]:
         with db.engine().connect() as session:
-            return evidence.read_records(session, self.run_id, refs)
+            return evidence.read_records(
+                session, self.run_id, self.session_id, self.user_id, refs
+            )
 
     def save(self, items: list[EvidenceRecord]) -> None:
         with db.engine().begin() as session:
@@ -35,14 +47,10 @@ class RunMemory:
 @dataclass
 class Invocation:
     memory: RunMemory
-    id: str = field(default_factory=lambda: str(uuid4()))
-    evidence_ids: set[str] = field(default_factory=set)
-    tools: dict[str, dict] = field(default_factory=dict)
     inline_refs: set[str] = field(default_factory=set)
     _shown_ranges: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
 
     def grant(self, refs: list[str]) -> None:
-        self.evidence_ids.update(refs)
         self.memory.evidence_ids.update(refs)
 
     def show_page(self, ref: str, page: dict) -> None:
@@ -81,69 +89,39 @@ class Invocation:
         return json.dumps(pages, ensure_ascii=False)
 
 
-current_invocation: ContextVar[Invocation | None] = ContextVar(
-    "por_invocation", default=None
-)
-
-
-@asynccontextmanager
-async def bind_invocation(context: Invocation):
-    token = current_invocation.set(context)
-    try:
-        yield
-    finally:
-        current_invocation.reset(token)
-
-
 class HarnessHooks(RunHooks[Invocation]):
-    async def on_tool_start(self, context, agent, tool) -> None:
-        if isinstance(context, ToolContext):
-            context.context.tools[context.tool_call_id] = {
-                "call_id": context.tool_call_id,
-                "name": tool.name,
-                "status": "started",
-            }
+    async def on_handoff(self, context, from_agent, to_agent):
+        invocation = context.context
+        invocation.memory.handed_off = True
+        invocation.inline_refs.clear()
+        invocation._shown_ranges.clear()
+        invocation.memory.emit("agent", agent=to_agent.name, previous=from_agent.name)
 
-    async def on_tool_end(self, context, agent, tool, result) -> None:
-        if isinstance(context, ToolContext):
-            context.context.tools[context.tool_call_id] = {
-                "call_id": context.tool_call_id,
-                "name": tool.name,
-                "status": "returned",
-            }
+    async def on_tool_start(self, context, agent, tool):
+        context.context.memory.emit(
+            "tool",
+            agent=agent.name,
+            name=tool.name,
+            status="started",
+            call_id=context.tool_call_id,
+        )
+
+    async def on_tool_end(self, context, agent, tool, result):
+        context.context.memory.emit(
+            "tool",
+            agent=agent.name,
+            name=tool.name,
+            status="failed"
+            if isinstance(result, str) and result.startswith('{"error":')
+            else "returned",
+            call_id=context.tool_call_id,
+        )
 
 
 HOOKS = HarnessHooks()
 
 
-@asynccontextmanager
-async def tool_call(context: ToolContext[Invocation], *, search: bool):
-    invocation = context.context
-    settings = invocation.memory.settings
-    run_id = invocation.memory.run_id
-    receipt = await asyncio.to_thread(
-        budget.admit_tool,
-        run_id,
-        invocation.id,
-        context.tool_call_id,
-        context.tool_name,
-        search,
-        settings.max_tool_calls,
-        settings.max_search_calls,
+def tool_call(context: ToolContext[Invocation], *, search: bool):
+    return context.context.memory.budget.call(
+        context.tool_name, tool_id=context.tool_call_id, search=search
     )
-    try:
-        yield
-    except asyncio.CancelledError:
-        await asyncio.to_thread(budget.settle_tool, run_id, receipt, "unconfirmed")
-        raise
-    except Exception as exc:
-        unknown = (httpx.TransportError, ConnectionError, TimeoutError)
-        status = (
-            "unconfirmed"
-            if isinstance(exc, unknown) or isinstance(exc.__cause__, unknown)
-            else "failed"
-        )
-        await asyncio.to_thread(budget.settle_tool, run_id, receipt, status)
-        raise
-    else:
-        await asyncio.to_thread(budget.settle_tool, run_id, receipt, "returned")

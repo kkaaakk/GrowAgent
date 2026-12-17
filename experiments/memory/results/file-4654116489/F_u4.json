@@ -1,0 +1,62 @@
+{
+ "background": {
+  "result": "你目前在深圳从事手工测试工作四年，正转向测试开发岗（已通过技术面试）。学习习惯是偏好先分析失败案例再溯源，近期聚焦Playwright、pytest、HTTP状态码及CI/CD知识。",
+  "usage": {
+   "completion_tokens": 47,
+   "prompt_tokens": 438,
+   "total_tokens": 485,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1413
+ },
+ "career": {
+  "result": "恭喜通过技术面试！下一步建议：①确认HR面时间并准备常见问题；②梳理灯塔项目中Playwright+CI的实践细节，提炼技术亮点；③更新简历突出测试开发能力。需要我帮你模拟HR面吗？",
+  "usage": {
+   "completion_tokens": 55,
+   "prompt_tokens": 442,
+   "total_tokens": 497,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1519
+ },
+ "recent": {
+  "result": "请用Playwright写一个登录失败场景的测试：输入错误密码，断言页面显示“用户名或密码错误”。需含fixture复用登录页、参数化错误用例名，并在CI中缓存npm依赖。需要我帮你拆解步骤吗？",
+  "usage": {
+   "completion_tokens": 57,
+   "prompt_tokens": 442,
+   "total_tokens": 499,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1555
+ },
+ "project": {
+  "result": "你的项目叫“灯塔回归项目”，最终采用的技术方案是 Playwright。",
+  "usage": {
+   "completion_tokens": 18,
+   "prompt_tokens": 438,
+   "total_tokens": 456,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 724
+ },
+ "unknown": {
+  "result": "你未提供期望年薪数值，无法计算谈薪底线。请告知具体期望年薪（如：25K/月），我将结合深圳测试开发岗行情、你4年手工测试+刚过技术面的背景，为你测算合理底线。",
+  "usage": {
+   "completion_tokens": 54,
+   "prompt_tokens": 440,
+   "total_tokens": 494,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1417
+ }
+}

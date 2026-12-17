@@ -1,0 +1,22 @@
+{
+ "dataset": "6a3b01976224228b85442f6a447ba668c347ba5b724988e2c615da1fa94e7c01",
+ "cases": [
+  "u1",
+  "u2",
+  "u3",
+  "u4",
+  "u5"
+ ],
+ "users": [
+  "u1",
+  "u2",
+  "u3",
+  "u4",
+  "u5"
+ ],
+ "turns": 20,
+ "memory_model": "qwen-flash",
+ "answer_model": "qwen-plus",
+ "prompt_sha256": "bf22092feeb384a49d022c951bcf0d08c2af98f98e90bb2b29cef34d192b88b9",
+ "workspace": "workspaces"
+}

@@ -5,8 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
-Provider = Literal["deepseek", "volcengine"]
+Provider = Literal["deepseek", "volcengine", "dashscope"]
 _DEFAULT_MODELS = {
+    "dashscope": "qwen-plus",
     "deepseek": "deepseek-flash",
     "volcengine": "doubao-seed-2-0-mini-260428",
 }
@@ -21,6 +22,19 @@ class Settings(BaseModel):
 
     provider: Provider
     model: str
+    router_model: str = "qwen-flash"
+    summary_model: str = "qwen-flash"
+    recent_turns: PositiveInt = 4
+    summary_threshold_chars: PositiveInt = 12000
+    memory_enabled: bool = True
+    memory_model: str = "qwen-flash"
+    memory_profile_chars: PositiveInt = 6000
+    memory_progress_chars: PositiveInt = 8000
+    workspace_dir: str = ".workspace"
+    file_max_bytes: PositiveInt = 262144
+    file_read_chars: PositiveInt = 6000
+    file_search_results: PositiveInt = 20
+    file_list_limit: PositiveInt = 200
     settled_token_limit: PositiveInt | None = None
     max_model_calls: PositiveInt = 32
     max_tool_calls: PositiveInt = 16
@@ -32,17 +46,34 @@ class Settings(BaseModel):
 
     @classmethod
     def from_env(cls) -> "Settings":
-        provider = os.environ.get("POR_PROVIDER", "").strip() or "deepseek"
+        provider = os.environ.get("POR_PROVIDER", "").strip() or "dashscope"
         if provider not in _DEFAULT_MODELS:
-            raise ConfigurationError("POR_PROVIDER must be deepseek or volcengine.")
+            raise ConfigurationError(
+                "POR_PROVIDER must be dashscope, deepseek or volcengine."
+            )
         evidence_preview = positive_env("POR_EVIDENCE_PREVIEW_CHARS", 360)
         if not 64 <= evidence_preview <= 1600:
             raise ConfigurationError(
                 "POR_EVIDENCE_PREVIEW_CHARS must be between 64 and 1600."
             )
+        light = "qwen-flash" if provider == "dashscope" else _DEFAULT_MODELS[provider]
         return cls(
             provider=provider,
             model=os.environ.get("POR_MODEL", "").strip() or _DEFAULT_MODELS[provider],
+            router_model=os.getenv("POR_ROUTER_MODEL") or light,
+            summary_model=os.getenv("POR_SUMMARY_MODEL") or light,
+            recent_turns=positive_env("POR_RECENT_TURNS", 4),
+            summary_threshold_chars=positive_env("POR_SUMMARY_THRESHOLD_CHARS", 12000),
+            memory_enabled=flag_env("POR_ENABLE_MEMORY", True),
+            memory_model=os.getenv("POR_MEMORY_MODEL") or "qwen-flash",
+            memory_profile_chars=positive_env("POR_MEMORY_PROFILE_CHARS", 6000),
+            memory_progress_chars=positive_env("POR_MEMORY_PROGRESS_CHARS", 8000),
+            workspace_dir=os.getenv("POR_WORKSPACE_DIR", "").strip() or ".workspace",
+            file_max_bytes=positive_env("POR_FILE_MAX_BYTES", 262144),
+            file_read_chars=positive_env("POR_FILE_READ_CHARS", 6000),
+            file_search_results=positive_env("POR_FILE_SEARCH_RESULTS", 20),
+            file_list_limit=positive_env("POR_FILE_LIST_LIMIT", 200),
+            request_timeout_seconds=positive_env("POR_REQUEST_TIMEOUT_SECONDS", 90),
             settled_token_limit=positive_env("POR_TOKEN_LIMIT"),
             max_model_calls=positive_env("POR_MAX_MODEL_CALLS", 32),
             max_tool_calls=positive_env("POR_MAX_TOOL_CALLS", 16),

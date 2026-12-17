@@ -1,1 +1,1 @@
-"""Public Opinion Research V2."""
+"""GrowAgent learning and career assistant."""

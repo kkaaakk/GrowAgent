@@ -17,7 +17,7 @@ from por.harness import Invocation, RunMemory
 
 
 def memory(settings):
-    return Invocation(RunMemory(str(uuid4()), settings))
+    return Invocation(RunMemory(str(uuid4()), settings, "owner", str(uuid4())))
 
 
 def context(name, invocation):

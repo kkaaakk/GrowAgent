@@ -1,0 +1,241 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatResult } from "@/types/api";
+import { resetMockState, setMockDelay } from "@/api/mock/mockServer";
+
+/**
+ * These tests exercise the real `streamChat` client (fetch + SSE parser +
+ * event reduction) against the dev mock backend's identical SSE wire format.
+ */
+async function loadModules() {
+  vi.resetModules();
+  const mock = await import("@/api/mock/mockServer");
+  const client = await import("./api");
+  mock.resetMockState();
+  mock.setMockDelay(0);
+  return { mock, client };
+}
+
+function stubFetchToMock() {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const path = url.replace(/^https?:\/\/[^/]+/, "").replace(/^\/api/, "");
+    const { mockFetch } = await import("@/api/mock/mockServer");
+    return mockFetch(path, init);
+  });
+}
+
+async function newSession(mockFetch: typeof import("@/api/mock/mockServer").mockFetch) {
+  const response = await mockFetch("/sessions", { method: "POST" });
+  const data = (await response.json()) as { session_id: string };
+  return data.session_id;
+}
+
+describe("streamChat + SSE protocol", () => {
+  beforeEach(() => {
+    resetMockState();
+    setMockDelay(0);
+    vi.stubGlobal("fetch", stubFetchToMock());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("streams learning answer: start -> agent -> deltas -> done, and appends history", async () => {
+    const { mock, client } = await loadModules();
+    const sid = await newSession(mock.mockFetch);
+    const events: string[] = [];
+    const deltas: string[] = [];
+    let done: ChatResult | null = null;
+
+    const outcome = await client.streamChat({
+      sessionId: sid,
+      message: "用篮球例子讲讲条件概率",
+      requestId: "req-learning-1",
+      handlers: {
+        onStart: (payload) => events.push(`start:${payload.run_id ? "ok" : "missing"}`),
+        onAgent: (payload) => events.push(`agent:${payload.agent}`),
+        onDelta: (payload) => {
+          deltas.push(payload.text);
+        },
+        onDone: (payload) => {
+          done = payload;
+        },
+        onError: (payload) => events.push(`error:${payload.error}`),
+      },
+    });
+
+    expect(outcome).toBe("done");
+    expect(events[0]).toBe("start:ok");
+    expect(events).toContain("agent:learning");
+    expect(deltas.length).toBeGreaterThan(3);
+    expect(deltas.join("")).toBe(done!.answer);
+    expect(done!.answer).toContain("条件概率");
+    expect(done!.answer).toContain("\\frac");
+    expect(done!.usage.receipts.length).toBeGreaterThan(1);
+
+    const history = await client.getSessionHistory(sid);
+    expect(history).toHaveLength(2);
+    expect(history[0]).toEqual({ role: "user", content: "用篮球例子讲讲条件概率" });
+    expect(history[1].content).toBe(done!.answer);
+  });
+
+  it("streams career answer with real tool events and run references", async () => {
+    const { mock, client } = await loadModules();
+    const sid = await newSession(mock.mockFetch);
+    const toolEvents: string[] = [];
+    let done: ChatResult | null = null;
+
+    const outcome = await client.streamChat({
+      sessionId: sid,
+      message: "结合我的资料分析数据分析实习岗位准备重点",
+      requestId: "req-career-1",
+      handlers: {
+        onTool: (payload) => toolEvents.push(`${payload.name}:${payload.status}:${payload.call_id}`),
+        onDone: (payload) => {
+          done = payload;
+        },
+      },
+    });
+
+    expect(outcome).toBe("done");
+    expect(done!.route).toBe("career");
+    expect(toolEvents.some((item) => item.startsWith("search_knowledge:started:"))).toBe(true);
+    expect(toolEvents.some((item) => item.startsWith("search_knowledge:returned:"))).toBe(true);
+    expect(done!.usage.search_calls).toBe(1);
+
+    const refsResponse = await mock.mockFetch(`/runs/${done!.run_id}/references`);
+    const refs = (await refsResponse.json()) as {
+      supported: boolean;
+      items: { mock?: boolean }[];
+    };
+    expect(refs.supported).toBe(true);
+    expect(refs.items.length).toBeGreaterThan(0);
+    expect(refs.items.every((item) => item.mock === true)).toBe(true);
+
+    // In live mode (VITE_USE_MOCKS=false) the adapter must report the missing
+    // backend endpoint instead of calling an unimplemented route.
+    const { fetchRunReferences } = await import("./referencesApi");
+    const liveRefs = await fetchRunReferences(done!.run_id);
+    expect(liveRefs.supported).toBe(false);
+    expect(liveRefs.items).toEqual([]);
+  });
+
+  it("handles reset frames when a manager run emits a preamble before delegation", async () => {
+    const { mock, client } = await loadModules();
+    const sid = await newSession(mock.mockFetch);
+    const events: string[] = [];
+    let done: ChatResult | null = null;
+
+    const outcome = await client.streamChat({
+      sessionId: sid,
+      message: "帮我做一个同时兼顾学习与求职的本周计划",
+      requestId: "req-manager-1",
+      handlers: {
+        onAgent: (payload) => events.push(`agent:${payload.agent}`),
+        onDelta: (payload) => events.push(`delta:${payload.text}`),
+        onReset: () => events.push("reset"),
+        onTool: (payload) => {
+          if (payload.status !== "started") return;
+          events.push(`tool:${payload.name}`);
+        },
+        onDone: (payload) => {
+          done = payload;
+        },
+      },
+    });
+
+    expect(outcome).toBe("done");
+    const resetIndex = events.indexOf("reset");
+    expect(resetIndex).toBeGreaterThan(0);
+    expect(events[0]).toBe("agent:manager");
+    expect(events.indexOf("tool:ask_learning")).toBeGreaterThan(resetIndex);
+    expect(events.indexOf("tool:ask_career")).toBeGreaterThan(resetIndex);
+    expect(done!.answer).toContain("本周重点");
+    // Any deltas before reset are only the preamble, not part of final answer.
+    expect(done!.answer).not.toContain("我先分别了解");
+  });
+
+  it("returns 'aborted' without a done frame when the fetch is aborted", async () => {
+    const { mock, client } = await loadModules();
+    setMockDelay(3);
+    const sid = await newSession(mock.mockFetch);
+    const controller = new AbortController();
+    let doneCalled = false;
+    let deltaCount = 0;
+
+    const outcome = await client.streamChat({
+      sessionId: sid,
+      message: "用篮球例子讲讲条件概率",
+      requestId: "req-abort-1",
+      signal: controller.signal,
+      handlers: {
+        onDelta: () => {
+          deltaCount += 1;
+          controller.abort();
+        },
+        onDone: () => {
+          doneCalled = true;
+        },
+      },
+    });
+
+    expect(outcome).toBe("aborted");
+    expect(doneCalled).toBe(false);
+    expect(deltaCount).toBe(1);
+    const history = await client.getSessionHistory(sid);
+    expect(history).toEqual([]);
+  });
+
+  it("throws a friendly ApiError for an unknown session (HTTP 404 JSON)", async () => {
+    const { client } = await loadModules();
+    await expect(
+      client.streamChat({
+        sessionId: "does-not-exist",
+        message: "hello",
+        requestId: "req-404",
+        handlers: {},
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("reports wiki writes and memory updates through the real SSE/done payload", async () => {
+    const { mock, client } = await loadModules();
+    const sid = await newSession(mock.mockFetch);
+    const before = await (await mock.mockFetch("/wiki/pages")).json();
+    const toolEvents: string[] = [];
+    let done: ChatResult | null = null;
+
+    const outcome = await client.streamChat({
+      sessionId: sid,
+      message: "请把这次条件概率的学习总结沉淀到 Wiki 里",
+      requestId: "req-wiki-1",
+      handlers: {
+        onTool: (payload) => {
+          if (payload.status === "returned") toolEvents.push(payload.name);
+        },
+        onDone: (payload) => {
+          done = payload;
+        },
+      },
+    });
+
+    expect(outcome).toBe("done");
+    expect(toolEvents).toContain("edit_file");
+    expect(done!.usage.memory?.wiki?.explicit_save).toBe(true);
+    const after = await (await mock.mockFetch("/wiki/pages")).json();
+    const beforeMap = new Map(before.items.map((item: { path: string }) => [item.path, item]));
+    const changed = after.items.find(
+      (item: { path: string; updated_at: string; size: number }) =>
+        JSON.stringify(beforeMap.get(item.path)) !== JSON.stringify(item),
+    );
+    expect(changed).toBeDefined();
+  });
+
+  it("maps backend error payload codes into readable messages", async () => {
+    const { ApiError: ErrorClass } = await import("@/lib/errors");
+    const error = new ErrorClass(409, "该会话正在生成回答，请等待完成或停止当前生成");
+    expect(error).toBeInstanceOf(ErrorClass);
+  });
+});

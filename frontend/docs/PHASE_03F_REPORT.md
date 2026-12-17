@@ -1,6 +1,6 @@
 # Phase 03F · GrowAgent 前端建设报告
 
-- 分支：`codex/phase-03f-frontend`（基于 `origin/main` `f66c774`，开发于独立克隆目录 `C:/codex_workspace/growagent-phase03f`，未触碰原工作区 Phase 03 未提交修改）
+- 分支：`codex/phase-03f-frontend` · Draft PR：[#11](https://github.com/kkaaakk/public_opinion_research_v2/pull/11)（基于 `origin/main` `f66c774`，开发于独立克隆目录 `C:/codex_workspace/growagent-phase03f`，未触碰原工作区 Phase 03 未提交修改）
 - 技术栈：React 18 + TypeScript 5.6 + Vite 6 + Tailwind CSS 3 + shadcn/ui 风格组件（Radix + cva）+ Lucide + React Router 6 + Zustand + TanStack Query + react-markdown（GFM / KaTeX / highlight.js）+ 原生 `fetch` SSE
 - 真实联调运行环境：独立 PostgreSQL 数据库 `grow_phase03f`（55493 容器内新建）、独立 Milvus 集合 `grow_phase03f_v1`、独立工作空间 `.workspace`，后端进程直接使用 Phase 03 工作区代码与 `.venv`（真实 `DASHSCOPE_API_KEY`、BGE-M3、Milvus），未更改原工作区文件或数据
 

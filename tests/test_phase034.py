@@ -528,3 +528,101 @@ def test_wiki_change_persistence_failure_is_backfilled_idempotently(service, mon
         ("learning/backfill-failed.md", "created"),
         ("learning/backfill-ok.md", "created"),
     ]
+
+
+def test_wiki_changes_pending_after_commit_failure_are_backfilled_on_retry(service, monkeypatch):
+    c, sid, _p = service
+    from por.sessions import Turn
+
+    async def scenario():
+        store = app.state.store
+        async with store.claim(
+            "alice", sid, str(uuid4()), Settings.from_env()
+        ) as turn:
+            run = turn.memory
+            monkeypatch.setattr(
+                harness,
+                "write_wiki_changes",
+                lambda *_args: (_ for _ in ()).throw(RuntimeError("db unavailable")),
+            )
+            run.record_wiki_change("learning/rollback.md", "回滚补写", "created", "v1")
+            assert [item["path"] for item in run.pending_wiki_changes()] == [
+                "learning/rollback.md"
+            ]
+
+            class CommitFailOnce:
+                def __init__(self, conn):
+                    self._conn = conn
+                    self.commit_calls = 0
+
+                async def execute(self, *args, **kwargs):
+                    return await self._conn.execute(*args, **kwargs)
+
+                async def commit(self):
+                    self.commit_calls += 1
+                    if self.commit_calls == 1:
+                        raise RuntimeError("commit failed")
+                    return await self._conn.commit()
+
+                async def rollback(self):
+                    return await self._conn.rollback()
+
+            wrapped = CommitFailOnce(turn.conn)
+            failing = Turn(
+                wrapped,
+                run,
+                turn.session,
+                turn.summary,
+                turn.boundary,
+                turn.last_route,
+                title=turn.title,
+                route="learning",
+                agent="learning",
+                user_message="回滚补写测试",
+            )
+            with pytest.raises(RuntimeError, match="commit failed"):
+                await failing.save("completed")
+            assert failing.committed is False
+            await wrapped.rollback()
+            # The rolled-back transaction must leave the change pending.
+            assert [item["path"] for item in run.pending_wiki_changes()] == [
+                "learning/rollback.md"
+            ]
+            with db.engine().connect() as conn:
+                assert (
+                    conn.scalar(
+                        text(
+                            "SELECT count(*) FROM por_app.growth_wiki_changes "
+                            "WHERE run_id = :id"
+                        ),
+                        {"id": run.run_id},
+                    )
+                    == 0
+                )
+
+            # Retrying save() backfills the still-pending record atomically with
+            # the terminal Run status and then acknowledges persistence.
+            result = await failing.save("completed")
+            assert result["status"] == "completed"
+            assert failing.committed is True
+            assert run.pending_wiki_changes() == []
+            with db.engine().begin() as conn:
+                rows = conn.execute(
+                    text(
+                        "SELECT path, title, action FROM por_app.growth_wiki_changes "
+                        "WHERE run_id = :id"
+                    ),
+                    {"id": run.run_id},
+                ).mappings().all()
+                status = conn.scalar(
+                    text("SELECT status FROM por_app.growth_runs WHERE run_id = :id"),
+                    {"id": run.run_id},
+                )
+            assert [(row["path"], row["title"], row["action"]) for row in rows] == [
+                ("learning/rollback.md", "回滚补写", "created")
+            ]
+            assert status == "completed"
+            # Avoid the claim context's finally overwriting the committed Run.
+            turn.committed = True
+
+    c.portal.call(scenario)

@@ -112,7 +112,7 @@
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
 | 后端 Lint | `uv run ruff check src tests` | `All checks passed!` |
-| 后端测试 | `POR_TEST_DATABASE_URL=... uv run python -m pytest -q --ignore=tests/test_rag_components.py` | **51 passed, 3 skipped**（跳过项为环境相关：Windows 符号链接、历史 RAG 实验缺 `pymupdf`；含新增 `tests/test_phase034.py` 8 项） |
+| 后端测试 | `POR_TEST_DATABASE_URL=... uv run python -m pytest -q --ignore=tests/test_rag_components.py` | **52 passed, 3 skipped**（跳过项为环境相关：Windows 符号链接、历史 RAG 实验缺 `pymupdf`；含新增 `tests/test_phase034.py` 9 项） |
 | 前端 Lint | `npm run lint` | 0 error / 0 warning |
 | 前端类型检查 | `npm run typecheck` | 通过 |
 | 前端单元测试 | `npm test` | **6 个测试文件、32 个用例全部通过** |
@@ -153,4 +153,10 @@
 
 - **失败/取消轮次重试保持请求一致**：`StreamState` 与本地失败/取消轮次 `LocalTurn` 保存原始 `ChatRequestOptions`（`retrieval` 开关与 `attachments` 文档 ID，深拷贝保存）；`MessageList` 的「重试」把该选项传回 `useChatRun.regenerate` → `runTurn` → `POST /chat`，重试时发送相同的检索开关与附件关联；「再次提问」保持为普通新消息语义。新增 `chatStore.test.ts` 深拷贝/保留断言与 `streamChat.test.ts` 重试请求体断言（校验 `options.retrieval` 与 `attachments` 均被重新发送）。
 - **Wiki 变更记录持久化失败补写**：`RunMemory` 跟踪未确认落库的路径（`pending_wiki_changes`）；工具写入成功后先尽力独立落库，失败时仅记录日志并保留内存记录；`Turn.save` 在 Run 结束（completed / failed / cancelled）把未落库记录通过 `wiki_change_statement` 幂等 upsert 写入 `growth_wiki_changes`，与 Run 终态/消息绑定同一事务提交，使实时 `done.wiki_updates` 与历史 `GET /runs/{id}` 一致；同 Run 同路径保持 created 语义。新增 `test_phase034.py` 场景：内联落库连续失败时，成功 Run 与写后失败 Run 均在结束时补写成功，重复执行补写语句不产生重复行。
-- 收尾后验证：后端 Ruff 通过，`pytest` **51 passed, 3 skipped**；前端 `npm run lint`、`npm run typecheck`、`npm test`（**32 passed**）、`npm run build` 全部通过。
+- 收尾后验证：后端 Ruff 通过，`pytest` **52 passed, 3 skipped**；前端 `npm run lint`、`npm run typecheck`、`npm test`（**32 passed**）、`npm run build` 全部通过。
+
+
+### 合并前事务边界修正
+
+- `Turn.save()` 仅在 `conn.commit()` 成功后调用 `run.mark_wiki_changes_persisted(pending_wiki)`；若补写所在事务提交失败并回滚，待写 Wiki 变更仍保持 pending，不会因内存标记提前确认而跳过后续重试补写。
+- 新增 `test_wiki_changes_pending_after_commit_failure_are_backfilled_on_retry`：模拟 `record_wiki_change` 即时落库失败 + `Turn.save()` 首次 `commit()` 抛错并回滚，断言数据库无记录且 pending 仍保留；再次调用 `save("completed")` 后幂等补写成功、Run 状态 completed、pending 清空。后端全量测试更新为 **52 passed, 3 skipped**。

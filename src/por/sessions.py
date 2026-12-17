@@ -102,7 +102,6 @@ class Turn:
         pending_wiki = run.pending_wiki_changes()
         if pending_wiki:
             await self.conn.execute(wiki_change_statement(run.run_id, pending_wiki))
-            run.mark_wiki_changes_persisted(pending_wiki)
         values = dict(
             status=status,
             route=self.route,
@@ -140,6 +139,10 @@ class Turn:
             )
             await self._record_messages()
         await self.conn.commit()
+        if pending_wiki:
+            # Only acknowledge persistence after the transaction actually commits;
+            # a failed/rolled-back commit must leave records pending for retry.
+            run.mark_wiki_changes_persisted(pending_wiki)
         self.committed = True
         return dict(
             run_id=run.run_id,

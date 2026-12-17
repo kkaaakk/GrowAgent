@@ -380,8 +380,14 @@ def list_pages(space: UserWorkspace) -> dict:
 
 
 def read_page(space: UserWorkspace, relative: str) -> dict:
+    """Read a full Wiki page for the user-facing API within the file limit.
+
+    Agent file tools keep their own paginated 6000-character context limit;
+    this user-facing read returns the complete page so editing never saves a
+    truncated body.
+    """
     path = member_path(relative, require_wiki=False)
-    content = space.read(workspace_path(path))
+    content = space.read_full(workspace_path(path))
     metadata = parse_metadata(content["content"])
     return {**content, "path": path, "metadata": metadata}
 

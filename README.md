@@ -4,6 +4,73 @@ GrowAgent 为大学生和职场新人提供学习辅导与职业建议。一个�
 
 Phase 02 的实现与验收记录见 [docs/PHASE_02_MEMORY.md](docs/PHASE_02_MEMORY.md)，Phase 03 数据中台见 [docs/PHASE_03_DATA_PLATFORM.md](docs/PHASE_03_DATA_PLATFORM.md)，Phase 04 统一评测报告见 [docs/PHASE_04_EVALUATION.md](docs/PHASE_04_EVALUATION.md)，简历技术亮点与量化指标见 [docs/RESUME_HIGHLIGHTS.md](docs/RESUME_HIGHLIGHTS.md)。文件式 Memory 对照实验见 [experiments/memory/RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)，评测中台说明见 [experiments/evaluation/README.md](experiments/evaluation/README.md)。
 
+## Phase 03.4 · 完整真实体验与新接口
+
+Phase 03.4 在 Phase 03 个人知识中台与 Phase 03F 前端之上补齐了真实引用溯源、历史元数据恢复、后端 Wiki 变更记录、Memory 管理、按次检索开关、完整 Wiki 读写、会话标题与重命名、附件关联与重新生成语义。所有结果均来自真实后端、PostgreSQL、Milvus 与本地 BGE-M3。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /runs/{run_id}/references` | 按 Run 查询真实证据：返回 `items`（`id/kind/title/snippet/locator/url/document_id/chunk_id/cited/status`）、`cited_count`、`retrieved_count`、`invalid_citations`；严格校验 Run 归属，区分「回答实际引用」与「本轮检索未引用」 |
+| `PATCH /sessions/{session_id}` | 服务端重命名会话，请求 `{ "title": "1-80 字符" }`；`GET /sessions` 返回 `title`；首轮成功回答后按首条用户消息生成默认标题，旧会话访问时回填 |
+| `GET /capabilities` | 返回 `retrieval.personal / retrieval.web` 等服务端真实能力，前端据此展示检索开关可用状态 |
+| `GET /memory/files` | 返回 `profile.md` 与 `progress.md` 的 `content/version/updated_at` |
+| `PUT /memory/files/{profile\|progress}` | 请求 `{ content, expected_version }`；校验版本与字符上限，复用用户级写锁与原子替换 |
+| `DELETE /memory/files/{profile\|progress}?version=...` | 仅清空指定记忆文件，不影响另一份文件与历史对话正文 |
+
+- `POST /chat` 新增可选字段 `options.retrieval.{personal,web}` 与 `attachments`（已上传文档 ID 列表），仍为 `extra=forbid`；未传 `options` 的旧客户端保持默认行为。开关作用于实际工具注册（主 Agent、Handoff、委派子 Agent 共用同一工具列表）并在工具函数内二次校验，同时按开关动态调整提示词；Memory 与 Wiki 不受该开关影响。
+- `GET /sessions/{id}/history` 返回每条消息的稳定 `id` 与已提交轮次的 `run_id`；`GET /runs/{run_id}` 返回 `trace`（真实 Agent/工具步骤）、`citations`、`attachments`、`wiki_updates`、`usage`。失败/取消的 Run 不会写入历史消息绑定。
+- Wiki 写入成功后立即记录到 `por_app.growth_wiki_changes`（路径、标题、类型、版本、时间）；即使 Run 后续失败或取消，已写出的文件变更记录仍保留。Wiki 读取接口返回完整文件内容（受 `POR_FILE_MAX_BYTES` 限制），编辑时标题/摘要/标签与正文一并保存并校验版本；Agent 文件工具仍保留原有 6000 字符分页上限。
+- 会话重命名、标题、Memory 手动管理、引用详情、按次检索、附件关联均已接入真实接口；分支 `codex/phase-03f-frontend` 对应的 Draft PR #11 保持开放，不自动合并。
+
+### 数据库结构调整与迁移
+
+新增表 `por_app.growth_messages`（可见消息与 Run 绑定）与 `por_app.growth_wiki_changes`（Run 级 Wiki 真实变更），由 `metadata.create_all` 自动创建；已有表新增列由 `src/por/db.py: ensure_columns()` 幂等执行 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`（`growth_sessions.title`、`growth_runs.citations/trace/attachments`），在首次会话请求时自动执行，无需手工迁移，也不修改 SDK 内部表结构。
+
+### PDF 解析环境说明（ProxyError 502 修复）
+
+Phase 03F 独立克隆环境上传 PDF 出现 `Docling → httpx ProxyError: 502 Bad Gateway` 的根因是：Docling 即使本地 HuggingFace 缓存已有 `docling-layout-heron` 等模型，仍会请求 HuggingFace API 解析 revision，而当前环境继承的 `HTTP_PROXY/HTTPS_PROXY`（本地代理）对该请求返回 502。两套环境的 Docling 2.159.0、RapidOCR 3.10.1、onnxruntime 1.32.0、FlagEmbedding 1.4.2、BGE-M3 权重与 Docling 模型缓存完全一致；启动后端时设置 `HF_HUB_OFFLINE=1` 与 `TRANSFORMERS_OFFLINE=1` 即可直接复用本地缓存（并复用 Phase 03 的 bge-m3 路径），无需重复下载，PDF 与 Markdown/TXT 均真实解析索引并返回页码/章节/字符定位。RapidOCR 模型随 `rapidocr` 包离线可用。
+
+### Windows PowerShell 启动命令
+
+```powershell
+# 1) 依赖（含 RAG 依赖组与开发测试依赖）
+uv sync --locked --group rag --group dev
+
+# 2) PostgreSQL 与 Milvus（可复用已有开发实例；下面使用独立库与独立工作空间）
+docker exec grow-phase03-db psql -U por -d postgres -c "CREATE DATABASE grow_phase034"
+docker compose -f experiments/rag/milvus.compose.yaml up -d
+docker exec grow-phase03-db psql -U por -d postgres -c "SELECT 1"   # 确认数据库可用
+
+# 3) 后端环境变量（模型文件复用本机已有路径，不重复下载）
+$env:POR_DATABASE_URL   = 'postgresql+psycopg://por:<password>@127.0.0.1:55493/grow_phase034'
+$env:POR_API_TOKENS     = '{"alice":"<local-token-1>","bob":"<local-token-2>"}'
+$env:POR_WORKSPACE_DIR  = '.tmp/phase034/workspace'
+$env:POR_RAG_COLLECTION = 'grow_phase034_v1'
+$env:POR_RAG_MILVUS_URI = 'http://127.0.0.1:19530'
+$env:POR_RAG_EMBEDDING_PATH = 'C:/path/to/rag_models/bge-m3'   # 复用已有 BGE-M3 目录
+$env:HF_HUB_OFFLINE      = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:DASHSCOPE_API_KEY  = '<your-dashscope-key>'
+# 可选网络检索：$env:POR_ENABLE_TAVILY = 'true'; $env:TAVILY_API_KEY = '<tavily-key>'
+# 可选 Docling 本地 artifacts 目录：$env:POR_RAG_DOCLING_ARTIFACTS = 'C:/path/to/docling-artifacts'
+
+# 4) 启动真实后端（http://127.0.0.1:8000）
+uv run --group rag --group dev uvicorn por.api:app --host 127.0.0.1 --port 8000
+
+# 5) 另一个 PowerShell 窗口启动前端（http://127.0.0.1:5173）
+Set-Location frontend
+npm install
+$env:VITE_PROXY_TARGET = 'http://127.0.0.1:8000'
+$env:VITE_API_TOKEN     = '<local-token-1>'   # 仅本地开发便利；生产构建不会打包该变量
+$env:VITE_USE_MOCKS     = 'false'
+npm run dev -- --port 5173
+
+# Mock 界面演示模式（页面明确标注「演示数据 · Mock」，不作为真实验收结果）
+# $env:VITE_USE_MOCKS = 'true'; npm run dev -- --port 5174
+```
+
+前端验证：`npm run lint`、`npm run typecheck`、`npm test`、`npm run build`；真实浏览器验收脚本为 `frontend/scripts/verify-phase034.mjs`（依赖真实后端、真实模型与已上传资料，结果见 `docs/PHASE_03_4_JOINT_ACCEPTANCE.md`）。生产部署中浏览器 Token 保存在当前浏览器 `localStorage` 并由 Authorization Bearer 发送；后端密钥与模型 API Key 仅配置在服务端，不下发到浏览器。
+
 ## 启动
 
 准备 Python 3.11+、uv 与 PostgreSQL。以下命令用 Docker 启动独立开发库，仅绑定本机。容器配置用于临时开发，停止容器后数据随容器清理。需要保留数据时请另配持久卷。

@@ -152,6 +152,8 @@ class FileMemory:
         removed = 0
         async with space.writing():
             current = await asyncio.to_thread(space.memory)
+            before_profile = current["profile"]["text"].strip()
+            before_progress = current["progress"]["text"].strip()
             if deleted:
                 targets = await self._targets(
                     run, settings, current, message, context
@@ -176,9 +178,17 @@ class FileMemory:
             ) > settings.memory_progress_chars:
                 raise MemoryLimitError("Memory exceeds the configured length limit.")
             changed = (
-                profile.strip() != current["profile"]["text"].strip()
-                or progress.strip() != current["progress"]["text"].strip()
+                profile.strip() != before_profile
+                or progress.strip() != before_progress
             )
+            changed_files = [
+                name
+                for name, changed_text, before_text in (
+                    ("profile", profile, before_profile),
+                    ("progress", progress, before_progress),
+                )
+                if changed_text.strip() != before_text
+            ]
             if changed:
                 if not deleted and not profile.strip() and not progress.strip() and (
                     current["profile"]["text"].strip()
@@ -202,6 +212,7 @@ class FileMemory:
             "status": (
                 "deleted" if deleted and changed else "updated" if changed else "unchanged"
             ),
+            "changed_files": changed_files,
             "profile_chars": len(profile),
             "progress_chars": len(progress),
             "calls": calls,

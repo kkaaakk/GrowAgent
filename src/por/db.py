@@ -55,6 +55,7 @@ sessions = Table(
     Column("summary", String, nullable=False, server_default=""),
     Column("boundary", Integer, nullable=False, server_default="0"),
     Column("last_route", String),
+    Column("title", String(200), nullable=False, server_default=""),
 )
 runs = Table(
     "growth_runs",
@@ -71,6 +72,66 @@ runs = Table(
     Column("agent", String),
     Column("usage", JSONB),
     Column("elapsed_ms", Integer),
+    Column("citations", JSONB),
+    Column("trace", JSONB),
+    Column("attachments", JSONB),
     Column("created_at", DateTime(timezone=True), server_default=func.now()),
     UniqueConstraint("session_id", "request_id"),
 )
+messages = Table(
+    "growth_messages",
+    metadata,
+    Column("message_id", String, primary_key=True),
+    Column(
+        "session_id",
+        ForeignKey(sessions.c.session_id, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+    Column(
+        "run_id",
+        ForeignKey(runs.c.run_id, ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+    Column("role", String, nullable=False),
+    Column("visible_index", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), server_default=func.now()),
+    UniqueConstraint("session_id", "visible_index"),
+)
+wiki_changes = Table(
+    "growth_wiki_changes",
+    metadata,
+    Column(
+        "run_id",
+        Uuid(as_uuid=False),
+        ForeignKey(runs.c.run_id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("path", String(500), primary_key=True),
+    Column("title", String(300), nullable=False, server_default=""),
+    Column("action", String(16), nullable=False),
+    Column("version", String(64)),
+    Column("updated_at", DateTime(timezone=True), server_default=func.now()),
+    Column("created_at", DateTime(timezone=True), server_default=func.now()),
+)
+
+
+def ensure_columns(session) -> None:
+    """Idempotent column additions for databases created before this phase.
+
+    SQLAlchemy ``create_all`` creates missing tables but never alters existing
+    ones, so every new column on a pre-existing table is listed here.
+    """
+    statements = (
+        "ALTER TABLE por_app.growth_sessions "
+        "ADD COLUMN IF NOT EXISTS title VARCHAR(200) NOT NULL DEFAULT ''",
+        "ALTER TABLE por_app.growth_runs "
+        "ADD COLUMN IF NOT EXISTS citations JSONB",
+        "ALTER TABLE por_app.growth_runs "
+        "ADD COLUMN IF NOT EXISTS trace JSONB",
+        "ALTER TABLE por_app.growth_runs "
+        "ADD COLUMN IF NOT EXISTS attachments JSONB",
+    )
+    for statement in statements:
+        session.execute(text(statement))

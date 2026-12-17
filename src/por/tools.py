@@ -61,6 +61,12 @@ def _create_wiki(space, path: str, content: str, run) -> dict:
     )
     wiki.validate_metrics(prepared, _authorised_text(run))
     result = space.create(wiki.workspace_path(relative), prepared)
+    run.record_wiki_change(
+        relative,
+        wiki.parse_metadata(prepared)["title"],
+        "created",
+        result.get("version"),
+    )
     try:
         index = wiki.refresh_index(space)
     except Exception as exc:
@@ -79,6 +85,12 @@ def _edit_wiki(space, path: str, content: str, expected: str, run) -> dict:
     )
     wiki.validate_metrics(prepared, _authorised_text(run))
     result = space.edit(wiki.workspace_path(relative), prepared, expected)
+    run.record_wiki_change(
+        relative,
+        wiki.parse_metadata(prepared)["title"],
+        "updated",
+        result.get("version"),
+    )
     try:
         index = wiki.refresh_index(space)
     except Exception as exc:
@@ -264,6 +276,8 @@ async def tavily_search(
     invocation = context.context
     if not invocation.memory.settings.tavily_enabled:
         return '{"error":"Tavily is not enabled."}'
+    if not invocation.memory.retrieval_web:
+        return '{"error":"retrieval_disabled","detail":"Web retrieval is disabled for this Run."}'
     key = os.environ.get("TAVILY_API_KEY", "").strip()
     if not key:
         raise ConfigurationError("Set TAVILY_API_KEY when Tavily is enabled.")

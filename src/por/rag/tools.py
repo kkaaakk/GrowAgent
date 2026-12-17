@@ -45,6 +45,26 @@ def _source(result: dict) -> str:
     return " · ".join(str(part) for part in parts)
 
 
+def _read_locator(title: str, locator: dict, chunk_id: str | None = None) -> str:
+    parts = [f"个人资料 {title}"]
+    pages = locator.get("pages") or ([locator["page"]] if locator.get("page") else [])
+    if pages:
+        parts.append("第 " + "/".join(str(page) for page in pages) + " 页")
+    section = locator.get("section")
+    if section:
+        parts.append(f"章节 {section}")
+    spans = locator.get("spans") or []
+    if spans:
+        parts.append(
+            f"字符 {spans[0].get('char_start')}-{spans[-1].get('char_end')}"
+        )
+    elif "offset" in locator:
+        parts.append(f"字符 {locator.get('offset')}-{locator.get('end')}")
+    if chunk_id:
+        parts.append(f"chunk {chunk_id}")
+    return " · ".join(str(part) for part in parts)
+
+
 @function_tool(strict_mode=False, failure_error_function=None)
 async def search_knowledge(
     context: ToolContext[Invocation],
@@ -56,6 +76,11 @@ async def search_knowledge(
     run = invocation.memory
     if not run.settings.rag_enabled:
         return _error("rag_disabled", "Personal knowledge retrieval is disabled.")
+    if not run.retrieval_personal:
+        return _error(
+            "retrieval_disabled",
+            "Personal knowledge retrieval is disabled for this Run.",
+        )
     if run.rag_searches >= 3:
         return _error(
             "search_limit",
@@ -81,6 +106,8 @@ async def search_knowledge(
                         f"{result['document_title']} · {result['chunk_id']}",
                         result["text"],
                         _source(result),
+                        document_id=result["document_id"],
+                        chunk_id=result["chunk_id"],
                     )
                 )
             previews = json.loads(await invocation.collect(records))
@@ -132,6 +159,11 @@ async def read_document(
     run = invocation.memory
     if not run.settings.rag_enabled:
         return _error("rag_disabled", "Personal knowledge retrieval is disabled.")
+    if not run.retrieval_personal:
+        return _error(
+            "retrieval_disabled",
+            "Personal knowledge retrieval is disabled for this Run.",
+        )
     from por.rag.service import read_document as read_personal
 
     try:
@@ -150,7 +182,11 @@ async def read_document(
                 "synthetic_internal",
                 f"{document['title']} · 原文",
                 result["text"],
-                json.dumps(result["locator"], ensure_ascii=False),
+                _read_locator(
+                    document["title"], result["locator"], result.get("chunk_id")
+                ),
+                document_id=document["document_id"],
+                chunk_id=result.get("chunk_id"),
             )
             preview = json.loads(await invocation.collect([record]))[0]
     except DocumentNotFound as exc:

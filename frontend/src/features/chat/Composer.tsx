@@ -9,6 +9,7 @@ import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes } from "@/lib/utils";
 import { useUiStore } from "@/stores/uiStore";
 import { uploadDocument } from "@/features/documents/api";
+import type { ChatRequestOptions } from "@/types/api";
 
 interface AttachmentChip {
   id: string;
@@ -22,10 +23,7 @@ interface AttachmentChip {
 const ACCEPT =
   ".pdf,.docx,.pptx,.md,.markdown,.txt,.json,.csv,.png,.jpg,.jpeg";
 
-export interface ComposerSendOptions {
-  retrieval?: { web: boolean; personal: boolean };
-  attachments?: string[];
-}
+export type ComposerSendOptions = ChatRequestOptions;
 
 export interface ComposerProps {
   onSend: (

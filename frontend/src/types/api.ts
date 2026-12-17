@@ -25,6 +25,12 @@ export interface ChatMessage {
   run_id?: string;
 }
 
+/** Per-request retrieval permissions and uploaded attachment IDs sent with /chat. */
+export interface ChatRequestOptions {
+  retrieval?: { web: boolean; personal: boolean };
+  attachments?: string[];
+}
+
 export type RouteName = "learning" | "career" | "manager";
 
 export type ReceiptStatus = "admitted" | "returned" | "failed" | "unconfirmed";

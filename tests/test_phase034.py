@@ -12,7 +12,7 @@ from openai import AsyncOpenAI
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from por import citations, db, models
+from por import citations, db, harness, models
 from por.api import app
 from por.config import Settings
 from por.data_platform import evidence
@@ -456,3 +456,75 @@ def test_wiki_changes_recorded_and_full_read_edit(service):
         "/wiki/pages/notes/long.md",
         json={"content": new_content, "expected_version": version},
     ).status_code == 409
+
+
+def test_wiki_change_persistence_failure_is_backfilled_idempotently(service, monkeypatch):
+    c, sid, p = service
+    original = harness.write_wiki_changes
+    attempts: list[list[str]] = []
+
+    def flaky(run_id, entries):
+        attempts.append([item["path"] for item in entries])
+        if len(attempts) <= 2:
+            raise RuntimeError("transient wiki change persistence failure")
+        return original(run_id, entries)
+
+    monkeypatch.setattr(harness, "write_wiki_changes", flaky)
+
+    # 1) Completed Run: inline record write fails, Run-end flush backfills it.
+    ok_content = "---\ntitle: 补写页面\n---\n\n# 补写页面\n\n完成时补写"
+    p.responses = [
+        '{"route":"learning"}',
+        [("write_file", {"path": "wiki/learning/backfill-ok.md", "content": ok_content})],
+        "已保存",
+    ]
+    result = c.post("/chat", json=body(sid, "保存补写页面")).json()
+    assert result["status"] == "completed"
+    done_updates = result["wiki_updates"]
+    assert [item["path"] for item in done_updates] == ["learning/backfill-ok.md"]
+    detail = c.get("/runs/" + result["run_id"]).json()
+    assert detail["wiki_updates"][0]["path"] == "learning/backfill-ok.md"
+    assert detail["wiki_updates"][0]["title"] == "补写页面"
+    assert detail["wiki_updates"][0]["action"] == done_updates[0]["action"] == "created"
+
+    # Re-executing the backfill statement is idempotent (no duplicate / error).
+    with db.engine().begin() as conn:
+        conn.execute(harness.wiki_change_statement(result["run_id"], done_updates))
+        count = conn.scalar(
+            text("SELECT count(*) FROM por_app.growth_wiki_changes WHERE run_id = :id"),
+            {"id": result["run_id"]},
+        )
+        assert count == 1
+
+    # 2) Failed Run after a Wiki write: inline persistence also fails, Run end
+    # still flushes the pending record atomically with the failed status.
+    fail_content = "---\ntitle: 失败前补写\n---\n\n# 失败前补写\n\n失败也保留"
+    p.responses = [
+        '{"route":"learning"}',
+        [("write_file", {"path": "wiki/learning/backfill-failed.md", "content": fail_content})],
+        None,
+    ]
+    failed = c.post("/chat", json=body(sid, "写入后失败补写"))
+    assert failed.status_code == 502
+    failed_run = failed.json()["detail"]["run_id"]
+    failed_detail = c.get("/runs/" + failed_run).json()
+    assert failed_detail["status"] == "failed"
+    assert failed_detail["wiki_updates"][0]["path"] == "learning/backfill-failed.md"
+    assert failed_detail["wiki_updates"][0]["title"] == "失败前补写"
+
+    # Both inline persistence attempts failed; both rows exist via Run-end flush.
+    assert attempts == [
+        ["learning/backfill-ok.md"],
+        ["learning/backfill-failed.md"],
+    ]
+    with db.engine().connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT run_id, path, action FROM por_app.growth_wiki_changes "
+                "WHERE path LIKE 'learning/backfill-%' ORDER BY path"
+            )
+        ).all()
+    assert [(row.path, row.action) for row in rows] == [
+        ("learning/backfill-failed.md", "created"),
+        ("learning/backfill-ok.md", "created"),
+    ]

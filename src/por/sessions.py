@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 from por import db
 from por.data_platform import evidence
 from por.db import messages, metadata, runs, sessions, wiki_changes
-from por.harness import RunMemory
+from por.harness import RunMemory, wiki_change_statement
 
 log = logging.getLogger(__name__)
 _WHITESPACE = re.compile(r"\s+")
@@ -99,6 +99,10 @@ class Turn:
         if not self.usage:
             self.usage = await self.memory.budget.finish()
         run = self.memory
+        pending_wiki = run.pending_wiki_changes()
+        if pending_wiki:
+            await self.conn.execute(wiki_change_statement(run.run_id, pending_wiki))
+            run.mark_wiki_changes_persisted(pending_wiki)
         values = dict(
             status=status,
             route=self.route,

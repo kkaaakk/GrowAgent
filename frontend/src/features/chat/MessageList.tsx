@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
-import type { ChatMessage } from "@/types/api";
+import type { ChatMessage, ChatRequestOptions } from "@/types/api";
 import { MarkdownContent } from "@/components/shared/MarkdownContent";
 import { ErrorState, LoadingDots, PageLoading } from "@/components/shared/StateViews";
 import { cn } from "@/lib/utils";
@@ -18,7 +18,7 @@ export interface MessageListProps {
   stream: StreamState | undefined;
   localTurns: LocalTurn[];
   metaMap: Record<string, TurnMeta>;
-  onRegenerate: (userMessage: string) => void;
+  onRegenerate: (userMessage: string, options?: ChatRequestOptions) => void;
   onOpenDetail: (metaKey: string, tab: RunDetailTab) => void;
   onCitationClick: (metaKey: string | undefined, token: string) => void;
   regenerateDisabled?: boolean;
@@ -190,7 +190,7 @@ export function MessageList({
                 <AnswerActions
                   content={turn.status === "aborted" ? turn.content : ""}
                   meta={turn.meta}
-                  onRegenerate={() => onRegenerate(turn.userMessage)}
+                  onRegenerate={() => onRegenerate(turn.userMessage, turn.options)}
                   onOpenDetail={(tab) => onOpenDetail(turn.id, tab)}
                   canRegenerate={!regenerateDisabled}
                   actionKind="retry"

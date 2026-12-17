@@ -147,6 +147,38 @@ describe("chatStore run lifecycle", () => {
     expect(useChatStore.getState().localTurns.s3).toEqual([]);
   });
 
+  it("keeps original retrieval options and attachments on failed and aborted turns", () => {
+    const store = useChatStore.getState();
+    const options = {
+      retrieval: { web: false, personal: false },
+      attachments: ["doc-1", "doc-2"],
+    };
+    store.startStream("s4", "需要检索附件的问题", "req-5", options);
+    // The caller mutating its own object must not change the stored request.
+    options.attachments.push("doc-3");
+    options.retrieval.personal = true;
+    store.failStream("s4", "需要检索附件的问题", "网络中断");
+
+    const failed = useChatStore.getState().localTurns.s4[0];
+    expect(failed.status).toBe("error");
+    expect(failed.options).toEqual({
+      retrieval: { web: false, personal: false },
+      attachments: ["doc-1", "doc-2"],
+    });
+
+    store.startStream("s5", "被取消的问题", "req-6", {
+      retrieval: { web: true, personal: true },
+      attachments: ["doc-9"],
+    });
+    store.abortStream("s5");
+    const aborted = useChatStore.getState().localTurns.s5[0];
+    expect(aborted.status).toBe("aborted");
+    expect(aborted.options).toEqual({
+      retrieval: { web: true, personal: true },
+      attachments: ["doc-9"],
+    });
+  });
+
   it("ignores events for a session without an active stream", () => {
     useChatStore.getState().appendDelta("missing", "x");
     useChatStore.getState().applyToolEvent("missing", {

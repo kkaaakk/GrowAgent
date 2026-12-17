@@ -68,7 +68,7 @@
 | 删除 | `DELETE /wiki/pages/{path}?version=...` | 必须携带当前版本，刷新索引 |
 | 自动沉淀开关 | `GET/PUT /wiki/settings` | `{wiki_auto_save:boolean}`；前端开关位于「设置」弹窗 |
 | 关联来源 | 页面 `metadata.sources` | 后端写入的 `session_id/run_id/document_id/chunk_id/locator` |
-| 后端记录变更 | `done.wiki_updates` / `GET /runs/{id}` 的 `wiki_updates` | `write_file` / `edit_file` 工具成功后立即写入 `growth_wiki_changes`（Run ID、Session、路径、标题、类型 created/updated、版本、时间）；同一 Run 多次更新同一页面合并为最终状态；Run 后续失败或取消时已写出的文件记录仍保留；手动页面编辑/删除不归属任何 Run |
+| 后端记录变更 | `done.wiki_updates` / `GET /runs/{id}` 的 `wiki_updates` | `write_file` / `edit_file` 工具成功后立即尽力写入 `growth_wiki_changes`（Run ID、Session、路径、标题、类型 created/updated、版本、时间）；若即时落库失败，在 Run 结束（completed / failed / cancelled）提交事务中幂等补写未落库记录；同一 Run 多次更新同一页面合并为最终状态且保留首次 created 语义；Run 后续失败或取消时已写出的文件记录仍保留；手动页面编辑/删除不归属任何 Run |
 
 ## 5. Memory
 

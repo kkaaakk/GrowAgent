@@ -281,6 +281,60 @@ describe("streamChat + SSE protocol", () => {
     ).rejects.toMatchObject({ status: 422 });
   });
 
+  it("retries a failed turn with its original retrieval options and attachment IDs", async () => {
+    const { mock, client } = await loadModules();
+    const sid = await newSession(mock.mockFetch);
+    const form = new FormData();
+    form.append("file", new File(["# 重试附件\n\n内容"], "retry-note.md", { type: "text/markdown" }));
+    const uploaded = await mock.mockFetch("/knowledge/documents", { method: "POST", body: form });
+    const docId = ((await uploaded.json()) as { document_id: string }).document_id;
+
+    const { useChatStore } = await import("./chatStore");
+    const options = {
+      retrieval: { web: false, personal: false },
+      attachments: [docId],
+    };
+    useChatStore.getState().startStream(sid, "带着附件的问题", "req-retry-1", options);
+    useChatStore.getState().setRunId(sid, { run_id: "run-failed", session_id: sid });
+    useChatStore.getState().failStream(sid, "带着附件的问题", "连接中断");
+    const turn = useChatStore.getState().localTurns[sid][0];
+    expect(turn.status).toBe("error");
+    expect(turn.options).toEqual(options);
+
+    const bodies: { options?: unknown; attachments?: string[] }[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("/chat") && typeof init?.body === "string") {
+          bodies.push(JSON.parse(init.body));
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    let done: ChatResult | null = null;
+    const outcome = await client.streamChat({
+      sessionId: sid,
+      message: turn.userMessage,
+      requestId: "req-retry-2",
+      retrieval: turn.options?.retrieval,
+      attachments: turn.options?.attachments,
+      handlers: {
+        onDone: (payload) => {
+          done = payload;
+        },
+      },
+    });
+    expect(outcome).toBe("done");
+    expect(done!.status).toBe("completed");
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].options).toEqual({ retrieval: { web: false, personal: false } });
+    expect(bodies[0].attachments).toEqual([docId]);
+  });
+
   it("maps backend error payload codes into readable messages", async () => {
     const { ApiError: ErrorClass } = await import("@/lib/errors");
     const error = new ErrorClass(409, "该会话正在生成回答，请等待完成或停止当前生成");

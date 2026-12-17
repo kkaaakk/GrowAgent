@@ -2,12 +2,12 @@ import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { ChatResult, RunInfo } from "@/types/api";
+import type { ChatRequestOptions, ChatResult, RunInfo } from "@/types/api";
 import { errorMessage } from "@/lib/errors";
 import { truncate, uuid } from "@/lib/utils";
 import { createSession, fetchRunReferences, getRun, getSessionHistory, streamChat } from "./api";
 import { metaFromRun } from "./runMeta";
-import { translateStreamError, useChatStore } from "./chatStore";
+import { cloneRequestOptions, translateStreamError, useChatStore } from "./chatStore";
 
 const controllers = new Map<string, AbortController>();
 
@@ -19,10 +19,7 @@ export function cancelActiveStreams() {
   controllers.clear();
 }
 
-export interface SendOptions {
-  retrieval?: { web: boolean; personal: boolean };
-  attachments?: string[];
-}
+export type SendOptions = ChatRequestOptions;
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
@@ -79,7 +76,8 @@ export function useChatRun(sessionId: string | null) {
         return;
       }
       const requestId = uuid();
-      store.startStream(sid, message, requestId);
+      const requestOptions = cloneRequestOptions(options);
+      store.startStream(sid, message, requestId, requestOptions);
       const controller = new AbortController();
       controllers.set(sid, controller);
 
@@ -93,8 +91,8 @@ export function useChatRun(sessionId: string | null) {
           message,
           requestId,
           signal: controller.signal,
-          retrieval: options.retrieval,
-          attachments: options.attachments,
+          retrieval: requestOptions?.retrieval,
+          attachments: requestOptions?.attachments,
           handlers: {
             onStart: (payload) => {
               runId = payload.run_id;
@@ -204,9 +202,11 @@ export function useChatRun(sessionId: string | null) {
   );
 
   const regenerate = useCallback(
-    async (userMessage: string) => {
+    async (userMessage: string, options?: SendOptions) => {
       if (!sessionId) return;
-      await runTurn(sessionId, userMessage);
+      // Failed/aborted turns pass back their original retrieval options and
+      // attachment IDs so retrying reproduces the same request semantics.
+      await runTurn(sessionId, userMessage, options);
     },
     [runTurn, sessionId],
   );

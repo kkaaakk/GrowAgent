@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
   ChatMessage,
+  ChatRequestOptions,
   ChatResult,
   ChatStreamAgent,
   ChatStreamStart,
@@ -48,6 +49,8 @@ export interface StreamState {
   sessionId: string;
   userMessage: string;
   requestId: string;
+  /** Original request options; reused by retry for failed/aborted turns. */
+  options?: ChatRequestOptions;
   assistantText: string;
   status: "streaming";
   meta: TurnMeta;
@@ -61,6 +64,8 @@ export interface LocalTurn {
   status: "error" | "aborted";
   error?: string;
   meta: TurnMeta;
+  /** Original request options kept so retry behaves identically. */
+  options?: ChatRequestOptions;
 }
 
 export interface CompleteRunExtras {
@@ -74,7 +79,12 @@ interface ChatStoreState {
   runMeta: Record<string, Record<string, TurnMeta>>;
   localTurns: Record<string, LocalTurn[]>;
 
-  startStream: (sessionId: string, userMessage: string, requestId: string) => void;
+  startStream: (
+    sessionId: string,
+    userMessage: string,
+    requestId: string,
+    options?: ChatRequestOptions,
+  ) => void;
   setRunId: (sessionId: string, payload: ChatStreamStart) => void;
   pushAgent: (sessionId: string, payload: ChatStreamAgent) => void;
   applyToolEvent: (sessionId: string, payload: ChatStreamTool) => void;
@@ -107,12 +117,22 @@ function getHistoryKey(sessionId: string) {
   return ["history", sessionId] as const;
 }
 
+export function cloneRequestOptions(
+  options: ChatRequestOptions | undefined,
+): ChatRequestOptions | undefined {
+  if (!options) return undefined;
+  const cloned: ChatRequestOptions = {};
+  if (options.retrieval) cloned.retrieval = { ...options.retrieval };
+  if (options.attachments?.length) cloned.attachments = [...options.attachments];
+  return cloned;
+}
+
 export const useChatStore = create<ChatStoreState>((set, get) => ({
   streams: {},
   runMeta: {},
   localTurns: {},
 
-  startStream: (sessionId, userMessage, requestId) => {
+  startStream: (sessionId, userMessage, requestId, options) => {
     const { streams, localTurns } = get();
     const current = streams[sessionId];
     if (current) return;
@@ -123,6 +143,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           sessionId,
           userMessage,
           requestId,
+          options: cloneRequestOptions(options),
           assistantText: "",
           status: "streaming",
           meta: makeMeta(),
@@ -351,6 +372,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       status: "error",
       error,
       meta,
+      options: cloneRequestOptions(stream?.options),
     };
     const { [sessionId]: _removed, ...restStreams } = get().streams;
     const existing = (get().localTurns[sessionId] ?? []).filter(
@@ -381,6 +403,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       content: stream.assistantText,
       status: "aborted",
       meta,
+      options: cloneRequestOptions(stream.options),
     };
     const { [sessionId]: _removed, ...restStreams } = get().streams;
     set({

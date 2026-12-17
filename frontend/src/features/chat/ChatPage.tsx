@@ -212,7 +212,7 @@ export function ChatPage() {
         stream={stream}
         localTurns={localTurns}
         metaMap={metaMap}
-        onRegenerate={(message) => void regenerate(message)}
+        onRegenerate={(message, options) => void regenerate(message, options)}
         onOpenDetail={openDetail}
         onCitationClick={handleCitationClick}
         regenerateDisabled={isStreaming}

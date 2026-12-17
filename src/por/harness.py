@@ -20,6 +20,42 @@ from por.data_platform.evidence import EvidenceRecord
 log = logging.getLogger(__name__)
 
 
+def wiki_change_statement(run_id: str, entries: list[dict]):
+    """Idempotent upsert statement for backend-recorded Wiki writes."""
+    rows = []
+    for item in entries:
+        updated_at = item.get("updated_at")
+        if isinstance(updated_at, str):
+            updated_at = datetime.fromisoformat(updated_at)
+        rows.append(
+            {
+                "run_id": run_id,
+                "path": item["path"],
+                "title": item["title"][:300],
+                "action": item["action"],
+                "version": item.get("version"),
+                "updated_at": updated_at,
+            }
+        )
+    statement = insert(db.wiki_changes).values(rows)
+    return statement.on_conflict_do_update(
+        index_elements=["run_id", "path"],
+        set_={
+            "title": statement.excluded.title,
+            "version": statement.excluded.version,
+            "updated_at": statement.excluded.updated_at,
+            # A page created earlier in the same Run keeps its "created" action.
+            "action": db.wiki_changes.c.action,
+        },
+    )
+
+
+def write_wiki_changes(run_id: str, entries: list[dict]) -> None:
+    """Persist Wiki change records on an independent connection (best effort)."""
+    with db.engine().begin() as session:
+        session.execute(wiki_change_statement(run_id, entries))
+
+
 @dataclass
 class RunMemory:
     run_id: str
@@ -41,6 +77,7 @@ class RunMemory:
     attachments: list[dict] = field(default_factory=list)
     wiki_changes: list[dict] = field(default_factory=list)
     trace: list[dict] = field(default_factory=list)
+    _wiki_persisted: set[str] = field(default_factory=set, repr=False)
     _started: float = field(default_factory=perf_counter)
 
     def __post_init__(self):
@@ -69,62 +106,64 @@ class RunMemory:
                 item["ms"] = max(0, self.at_ms() - int(item.get("at_ms", 0)))
                 return
 
+    def pending_wiki_changes(self) -> list[dict]:
+        """In-memory change records not yet confirmed persisted to PostgreSQL."""
+        return [
+            item
+            for item in self.wiki_changes
+            if item["path"] not in self._wiki_persisted
+        ]
+
+    def mark_wiki_changes_persisted(self, entries: list[dict]) -> None:
+        self._wiki_persisted.update(item["path"] for item in entries)
+
+    def _persist_wiki_changes(self, entries: list[dict]) -> bool:
+        if not entries:
+            return True
+        try:
+            write_wiki_changes(self.run_id, entries)
+        except Exception as exc:  # pragma: no cover - retried at Run end
+            log.warning(
+                "Wiki change record failed run=%s paths=%s error=%s",
+                self.run_id,
+                [item["path"] for item in entries],
+                type(exc).__name__,
+            )
+            return False
+        self.mark_wiki_changes_persisted(entries)
+        return True
+
     def record_wiki_change(
         self, path: str, title: str, action: str, version: str | None
     ) -> None:
-        """Record a successful Wiki tool write. The file is already on disk."""
-        for item in self.wiki_changes:
-            if item["path"] == path:
-                item.update(
-                    title=title or item.get("title", ""),
+        """Record a successful Wiki tool write. The file is already on disk.
+
+        Persistence here is best effort: if the insert fails, the in-memory
+        record is kept and ``Turn.save`` idempotently writes pending rows in the
+        same transaction that finalizes the Run, keeping the live ``done``
+        payload and historical Run queries consistent.
+        """
+        item = None
+        for existing in self.wiki_changes:
+            if existing["path"] == path:
+                existing.update(
+                    title=title or existing.get("title", ""),
                     version=version,
                     updated_at=datetime.now(timezone.utc).isoformat(),
                 )
+                item = existing
                 break
-        else:
-            self.wiki_changes.append(
-                {
-                    "path": path,
-                    "title": title,
-                    "action": action,
-                    "version": version,
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }
-            )
-        try:
-            with db.engine().begin() as session:
-                session.execute(
-                    insert(db.wiki_changes)
-                    .values(
-                        [
-                            {
-                                "run_id": self.run_id,
-                                "path": item["path"],
-                                "title": item["title"][:300],
-                                "action": item["action"],
-                                "version": item.get("version"),
-                                "updated_at": item["updated_at"],
-                            }
-                            for item in self.wiki_changes
-                        ]
-                    )
-                    .on_conflict_do_update(
-                        index_elements=["run_id", "path"],
-                        set_={
-                            "title": insert(db.wiki_changes).excluded.title,
-                            "version": insert(db.wiki_changes).excluded.version,
-                            "updated_at": insert(db.wiki_changes).excluded.updated_at,
-                            "action": db.wiki_changes.c.action,
-                        },
-                    )
-                )
-        except Exception as exc:  # pragma: no cover - best effort persistence
-            log.warning(
-                "Wiki change record failed run=%s path=%s error=%s",
-                self.run_id,
-                path,
-                type(exc).__name__,
-            )
+        if item is None:
+            item = {
+                "path": path,
+                "title": title,
+                "action": action,
+                "version": version,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            self.wiki_changes.append(item)
+        self._wiki_persisted.discard(path)
+        self._persist_wiki_changes([item])
 
     def records(self, refs: list[str]) -> list[EvidenceRecord]:
         with db.engine().connect() as session:

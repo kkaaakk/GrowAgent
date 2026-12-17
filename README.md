@@ -1,8 +1,8 @@
 # GrowAgent
 
-GrowAgent 为大学生和职场新人提供学习辅导与职业建议。一个会话可以从知识讲解和练习切换到岗位研究、求职指导和模拟面试。服务保留 Python 包名 `por`。Phase 03 起，每个用户拥有独立的个人资料库、成长 Wiki 与长期 Memory；旧项目的 162 份舆情资料仍作为冻结实验资产保留，不进入个人检索。
+GrowAgent 为大学生和职场新人提供学习辅导与职业建议。一个会话可以从知识讲解和练习切换到岗位研究、求职指导和模拟面试。服务保留 Python 包名 `por`。Phase 03 起，每个用户拥有独立的个人资料库、成长 Wiki 与长期 Memory；Phase 04 完成系统化对照评测与 V1.0 收尾，旧项目的 162 份舆情资料仍作为冻结实验资产保留，不进入个人检索。
 
-Phase 02 的实现与验收记录见 [docs/PHASE_02_MEMORY.md](docs/PHASE_02_MEMORY.md)，Phase 03 数据中台见 [docs/PHASE_03_DATA_PLATFORM.md](docs/PHASE_03_DATA_PLATFORM.md)。文件式 Memory 对照实验见 [experiments/memory/RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)。
+Phase 02 的实现与验收记录见 [docs/PHASE_02_MEMORY.md](docs/PHASE_02_MEMORY.md)，Phase 03 数据中台见 [docs/PHASE_03_DATA_PLATFORM.md](docs/PHASE_03_DATA_PLATFORM.md)，Phase 04 统一评测报告见 [docs/PHASE_04_EVALUATION.md](docs/PHASE_04_EVALUATION.md)，简历技术亮点与量化指标见 [docs/RESUME_HIGHLIGHTS.md](docs/RESUME_HIGHLIGHTS.md)。文件式 Memory 对照实验见 [experiments/memory/RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)，评测中台说明见 [experiments/evaluation/README.md](experiments/evaluation/README.md)。
 
 ## 启动
 
@@ -28,7 +28,7 @@ $env:POR_RAG_MILVUS_URI = 'http://127.0.0.1:19530'
 $env:POR_RAG_EMBEDDING_PATH = '.tmp/rag_models/bge-m3'
 ```
 
-首次启动会自动创建 `por_app.knowledge_chunks`、知识文档新增列和 Milvus 集合 `grow_knowledge_v1`；已有 Phase 02 开发库也能通过幂等 DDL 升级。Reranker 默认关闭，不需要下载 `bge-reranker-v2-m3`。Milvus 容器与 `.tmp` 一样不提交，停止容器后向量数据可重新入库生成。启用 RAG 后请用 `uv run --group rag uvicorn ...` 启动，否则 `uv run --locked` 会按锁定文件移除实验性 RAG 包。
+首次启动会自动创建 `por_app.knowledge_chunks`、知识文档新增列和 Milvus 集合 `grow_knowledge_v1`；已有 Phase 02 开发库也能通过幂等 DDL 升级。Reranker 默认关闭，不需要下载 `bge-reranker-v2-m3`；Phase 04 已用新业务评测集验证：Reranker 的 MRR/Hit@1 排序指标最高，但证据 Recall 与全部证据命中不及 BM25，且 CPU 延迟显著增加，生产默认仍保持关闭，需人工验收后按延迟预算决定。Milvus 容器与 `.tmp` 一样不提交，停止容器后向量数据可重新入库生成。启用 RAG 后请用 `uv run --group rag uvicorn ...` 启动，否则 `uv run --locked` 会按锁定文件移除实验性 RAG 包。
 
 先在运行服务的进程环境中安全设置 `DASHSCOPE_API_KEY`。需要联网时同时设置 `POR_ENABLE_TAVILY=true` 与 `TAVILY_API_KEY`。`POR_API_TOKENS` 把用户标识映射到互不相同的 Bearer token。示例 token 仅供本地使用。除了健康检查，业务接口均校验 Bearer。会话、Run、Memory、个人资料与 Wiki 按服务端认证身份隔离；旧冻结资料不通过个人 API 暴露。
 
@@ -235,6 +235,27 @@ Invoke-RestMethod -Headers $headers -Uri "$api/wiki/pages"
 
 Wiki 写权限按 Agent 类型隔离：Router 无读写；直接路由的 Learning/Career、Manager 与 Handoff 最终回答 Agent 可读写；Manager 委派的专业子 Agent 只读，工具层会移除并拒绝 `write_file`/`edit_file`，由最终回答 Agent 统一沉淀。
 
+## 系统化评测（Phase 04）
+
+`experiments/evaluation/` 是轻量评测中台：统一 Python 模块、CLI 与冻结结果文件，不建设独立 Web、前端或数据库平台。它复用生产执行链路与历史冻结结果，提供 7 类冻结数据集（路由、上下文/ L1、RAG v2、Wiki、可信度、Memory 汇总、Phase 03 成本快照），每个结果目录保存 `records.jsonl`（原始回答、工具事件、真实 Usage 拆分 business/router/summary/memory/cached_tokens、业务响应与含 Memory 全耗时、指标、失败原因）、`manifest.json` 和 `summary.json`。实验隔离使用独立数据库、独立用户/工作空间与每模块独立 Milvus Collection；RAG 四策略共享同一份解析/分块/BGE-M3 索引。
+
+核心结论（详见 [docs/PHASE_04_EVALUATION.md](docs/PHASE_04_EVALUATION.md) 与 [experiments/evaluation/results/REPORT.md](experiments/evaluation/results/REPORT.md)）：
+
+- **Memory**：复用 Phase 02 冻结 5×20 轮数据，文件式 F 写入精确率 98.5%、下游 25/25；20 个变更题仅旧值 1 例、新旧并存 2 例（完全正确 17/20=85%），原始覆盖 Recall 77.8%、有效覆盖 86.25%（69/80，有效 F1 91.97%）；相对 A1 累计 Token -82.9%、成本 -69.8%，但相对 E Token/成本为 31×/12.7×（E 质量不足），不宣称 F 全面最省。
+- **多 Agent 路由**：20 道任务（12 单专业、4 综合、4 上下文/模糊）。Router 在 16 道单专业/上下文任务上意图分类准确率 100%，综合题 Router 进入 manager 4/4；C 单专业**业务模型调用**均值 2.00 vs A 3.42（-41.5%）、B 2.42（-17.4%），该降幅不含 Router/Memory 辅助调用（含全部模型调用 C 4.00 vs A 4.42，-9.5%）；累计 Token C 131,401 较 A -1.8% 但高于 B +15.2%；综合任务 Manager 实际双专业委派遵循率 1/4（与 Router 意图分类分开统计），模型方差明显（M1 重复 3 次路径与 Token 4.9k–43.6k 波动）。
+- **上下文工程**：4×16 轮冻结历史 ×5 题。滚动摘要单次输入 -31.7%，但摘要额外 21,417 Token 使总 Token 只 -4.2%（成本因 flash 摘要 -20.4%），保留率 92.9%→89.3%、QA 80%→70%；仅滑窗 Token -35.5% 但保留率 64.3%、QA 45%。L1 外部化 4 道长文档任务因 4/4 回查原文，总 Token 55,519→105,470（+90%）、准确率 100%→75%，不能仅看预览长度宣称降本。
+- **RAG**：40 份资料/89 Chunk/60 题（17 历史 +43 新增；其中 49 道可答题为 Hit/Recall/MRR/证据指标分母，11 道无答案/错误前提/跨用户隔离题单独统计；页码命中分母 6 题）。49 可答题上 Hit@5=1.0、页码命中 1.0、跨用户泄漏 0；MRR@5 Dense 0.9286 / BM25 0.9592 / Hybrid 0.9490 / +Rerank 0.9898；证据 Recall@5 0.9592 / 1.0 / 0.9796 / 0.9898，全部证据命中@5 0.9184 / 1.0 / 0.9592 / 0.9796。该语料上 BM25 证据覆盖最强，Hybrid 未超 BM25；Reranker 的 MRR/Hit@1 排序指标最高，但证据 Recall@5 与全部证据命中@5 不及 BM25（0.9898/0.9796 vs 1.0/1.0），且 CPU 单次约 4.86s + 首次加载 69.7s，默认保持关闭。无答案 11/11 仍返回近邻，需要回答层拒答。
+- **Wiki 与可信度**：12 组多阶段任务。B 自动沉淀 7/8、误写入 0/4、更正同页 2/2、旧值残留 0、重复页面 0、虚构入 Wiki 0%，跨会话复用完整链路 6/6 vs A 5/6；冻结 Memory 子集 B 3/3 vs A 1/3（Wiki 独立贡献）。B 全链路 Token 320,928 vs A 138,583（+131.6%）、成本 +151%，不是整体降本项。可信度 8 题原始确定性忠实评分 before/after 均 7/8（87.5%，仅检查引用/关键点/禁用短语）；人工核查事实忠实 before 6/8（75%，T04、T05 失败）、after 5/8（62.5%，T04、T05、T08 失败）：T05 引用文档名/章节正确，但回答层虚构资料外 “100–500ms”，不能称为事实忠实；T06 的 2 分钟/100% 属建议性表述，不计事实断言；T08 before 指标校验重试成功/页面干净、after 回答虚构 500ms 且未写页，提示词修复已回滚；结论是需要回答层确定性指标校验，而不是扩大提示词。
+- **成本诊断与口径**：复用 Phase 03 14 个真实 Run（历史成本 ¥0.2447，不计入 Phase 04 新增支出），持久化 301,672 Token（返回口径 272,577 + 提交后 Memory 29,095）：业务 89.05%、Memory 9.64%、Router 1.31%；高消耗来自多轮推理/子 Agent 委派/工具结果重复进入上下文/指标校验重试；Memory 更新占活跃耗时 15.1%；14 Run 单 Run 最多 2 次检索未触发 3 次上限，路由 M4 触发上限但任务仍完成，本轮不修改生产默认限制。Phase 04 新增实验估算约 ¥1.46（未计少量重复与调试）。
+
+统一入口：
+
+```powershell
+uv run --group rag python -m experiments.evaluation.cli list
+uv run --group rag python -m experiments.evaluation.cli run --module rag --strategy C --dataset rag_v2
+uv run --group rag python -m experiments.evaluation.cli report
+```
+
 ## Memory 实验与评测
 
 `experiments/memory` 保存冻结的 5 位合成用户、每人 20 轮双 Session 对话，以及 Mem0 六组对照和文件式方案。历史编号中 `A0/A1` 是 Mem0 智能提取（生产/成长提示词），`B/C/D` 是不同模型与批量策略，`E` 是 `infer=False` 原文存储；本轮文件式方案记为 `F`，避免与历史 `C` 混淆。结果与标注规则见 [RESULTS.md](experiments/memory/RESULTS.md) 和 [RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)。
@@ -245,7 +266,7 @@ Wiki 写权限按 Agent 类型隔离：Router 无读写；直接路由的 Learni
 uv sync --group memory
 ```
 
-`experiments/memory/results/` 保存本轮 F 组的原始事件、最终 Memory 文件和人工标注；`.tmp/memory_experiments/` 只作为历史 A-E 的本地原始目录，不提交。所有实验只使用合成数据。
+`experiments/memory/results/` 保存本轮 F 组的原始事件、最终 Memory 文件和人工标注；`.tmp/memory_experiments/` 只作为历史 A-E 的本地原始目录，不提交。所有实验只使用合成数据。Phase 04 不重新运行六组 Memory 实验，只复用冻结结果做 A1/E/F 汇总，详见 [experiments/evaluation/results/memory](experiments/evaluation/results/memory) 与 [docs/PHASE_04_EVALUATION.md](docs/PHASE_04_EVALUATION.md)。
 
 ## RAG 实验与评测
 
@@ -266,13 +287,25 @@ uv run --locked ruff check src scripts tests experiments
 uv run --locked pytest -q
 ```
 
-测试账号需要创建临时数据库的权限。核心测试使用真实 PostgreSQL、SDK 和 ASGI，替身仅用于外部服务。RAG 单元测试使用 fake 服务；真实解析/向量/检索测试设置 `POR_TEST_RAG=1` 并安装 `rag` 依赖组后运行。
+测试账号需要创建临时数据库的权限。核心测试使用真实 PostgreSQL、SDK 和 ASGI，替身仅用于外部服务。基础环境（未安装实验 RAG 依赖）下 `tests/test_rag_baseline.py`、`tests/test_rag_components.py`、`tests/test_rag_pipeline.py` 会跳过；本机 `.venv` 安装 `rag` 依赖组后，本次验收运行核心套件（排除两个历史 RAG 实验模块）得到 `44 passed, 2 skipped`，真实 RAG 回归 `POR_TEST_RAG=1 uv run --group rag python -m pytest -q tests/test_rag_pipeline.py` 得到 `1 passed`（26.03s）。RAG 单元测试使用 fake 服务；真实解析/向量/检索测试设置 `POR_TEST_RAG=1` 并安装 `rag` 依赖组后运行。
 
 ```powershell
 uv sync --locked --group rag
 $env:POR_TEST_RAG = '1'
 uv run --group rag pytest -q tests/test_rag_pipeline.py
 ```
+
+评测中台复现：
+
+```powershell
+uv run --group rag python -m experiments.evaluation.cli list
+uv run --group rag python -m experiments.evaluation.cli run --module memory --strategy reuse_phase02
+uv run --group rag python -m experiments.evaluation.cli run --module cost --strategy phase03_reuse
+# 其余模块需 PostgreSQL、Milvus、.tmp/rag_models/bge-m3（D 策略还需要 bge-reranker-v2-m3）与 DASHSCOPE_API_KEY
+uv run --group rag python -m experiments.evaluation.cli report
+```
+
+所有评测原始结果与总报告在 `experiments/evaluation/results/`；数据集指纹与统一记录字段见 [experiments/evaluation/README.md](experiments/evaluation/README.md)。Phase 04 未修改生产默认架构、Reranker 默认关闭、3 次知识检索上限与业务提示词（T05/T08 提示词修复无效已回滚），已知限制与后续优化依据见 [docs/PHASE_04_EVALUATION.md](docs/PHASE_04_EVALUATION.md) 与 [docs/V1_1_OPTIMIZATION_LIST.md](docs/V1_1_OPTIMIZATION_LIST.md)。原始记录中的 `git_commit` 是运行时基线 `88a8ccd`（评测代码当时尚未提交，未改写原始记录）；评测代码归档于 PR #13 提交 `d0b4ef7`（最终合并提交见 PR #13），本轮验收仅修正报告口径与统计展示，不重跑大规模实验。
 
 个人资料检索评测会真实入库 `data/growagent`、调用 BGE-M3 与 Milvus，并输出 Hit@K、Recall@K、MRR、证据召回、页码命中、隔离与延迟：
 

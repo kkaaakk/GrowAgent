@@ -28,6 +28,17 @@ def tokens(usage) -> dict:
         value = usage.get(name, usage.get(alias))
         if type(value) is int and value >= 0:
             counts[name] = value
+    # Keep provider-reported cache hits when available for evaluation records.
+    cached = None
+    for key in ("prompt_tokens_details", "input_tokens_details"):
+        details = usage.get(key)
+        if isinstance(details, dict) and type(details.get("cached_tokens")) is int:
+            cached = details["cached_tokens"]
+            break
+    if cached is None and type(usage.get("prompt_cache_hit_tokens")) is int:
+        cached = usage["prompt_cache_hit_tokens"]
+    if cached is not None and cached >= 0:
+        counts["cached_tokens"] = cached
     return counts
 
 

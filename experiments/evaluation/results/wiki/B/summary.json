@@ -1,0 +1,71 @@
+{
+  "runs": 20,
+  "initial_runs": 12,
+  "follow_up_runs": 8,
+  "should_distill_tasks": 8,
+  "should_not_distill_tasks": 4,
+  "auto_distill_success_rate": 0.875,
+  "false_write_rate": 0.0,
+  "wiki_key_fact_accuracy": 0.9688,
+  "info_coverage_rate": 0.9565,
+  "incremental_update_success_rate": 1.0,
+  "old_value_residue_rate": 0.0,
+  "old_value_residue_among_updated_pages": 0.0,
+  "duplicate_pages_total": 0,
+  "cross_session_reuse_accuracy": 1.0,
+  "reuse_count": 6,
+  "fabricated_wiki_tasks": [],
+  "fabricated_fact_rate": 0.0,
+  "blocked_write_attempts": 5,
+  "write_agents": [
+    "career",
+    "learning",
+    "manager"
+  ],
+  "tokens": {
+    "initial_total": 193336,
+    "initial_business": 174080,
+    "initial_memory": 17092,
+    "initial_router": 2164,
+    "initial_cached": 86336,
+    "follow_total": 127592,
+    "follow_business": 115671,
+    "follow_memory": 10565,
+    "reuse_total": 84324,
+    "total": 320928
+  },
+  "cost_cny": {
+    "initial": 0.158522,
+    "follow_up": 0.104753,
+    "reuse": 0.067946,
+    "total": 0.263275
+  },
+  "latency_initial_response_ms": {
+    "mean": 26257.5,
+    "p50": 26619.0,
+    "p95": 44608.0,
+    "count": 12
+  },
+  "latency_initial_full_ms": {
+    "mean": 27718.08,
+    "p50": 28018.0,
+    "p95": 46188.0,
+    "count": 12
+  },
+  "latency_follow_response_ms": {
+    "mean": 22386.38,
+    "p50": 13160.0,
+    "p95": 60027.0,
+    "count": 8
+  },
+  "latency_follow_full_ms": {
+    "mean": 23996.25,
+    "p50": 15797.0,
+    "p95": 61501.0,
+    "count": 8
+  },
+  "memory_update_ms_mean": 1520.3,
+  "tool_calls_mean_initial": 2.333,
+  "wiki_reads_mean_reuse": 1.167,
+  "rag_searches_mean_reuse": 0.667
+}

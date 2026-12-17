@@ -1,0 +1,245 @@
+{
+  "name": "rag-v2-expanded",
+  "version": "growagent-rag-v2-expanded",
+  "description": "Expanded personal RAG dataset: 40 synthetic documents across alice/bob/carol, 17 frozen Phase 03 legacy questions + 43 new questions.",
+  "frozen": true,
+  "records": "qa.jsonl",
+  "created_at": "2026-12-17T11:27:29+08:00",
+  "documents_manifest": "documents_manifest.jsonl",
+  "documents_total": 40,
+  "legacy_questions": 17,
+  "v2_questions": 43,
+  "users": [
+    "alice",
+    "bob",
+    "carol"
+  ],
+  "splits": [
+    "legacy",
+    "v2"
+  ],
+  "fingerprint": "b48a6777b2e83e1499006620b35b984dec7b9fa9a2a10dd056aad8497488aa6e",
+  "files": [
+    {
+      "path": "documents/alice/A-B实验复盘.md",
+      "sha256": "7dea888b25ddf55781cbb8581998e6db9ce87ac13924663be6629c5e90011cdf",
+      "bytes": 401
+    },
+    {
+      "path": "documents/alice/Agent项目设计.md",
+      "sha256": "3d11f72bcbedb9e116541ef40d643f52a1ddfc7419450db71712421c8ecdda02",
+      "bytes": 508
+    },
+    {
+      "path": "documents/alice/PulseFlow项目设计.md",
+      "sha256": "d8540a5d8da364303f557aab26770ff2c20b8bfaca16c1a1e7087a2419a3aad5",
+      "bytes": 473
+    },
+    {
+      "path": "documents/alice/分布式锁学习笔记.txt",
+      "sha256": "08dda0c65f408e836a1aa2afd0f4ad80c7ffcf5b29c86dede3c323769f6bdae6",
+      "bytes": 377
+    },
+    {
+      "path": "documents/alice/学习计划.txt",
+      "sha256": "2ed1c2906d3c4ff095ed59ce0e7e2d22ef73cde98292a9a1d384499fdd81b9b5",
+      "bytes": 212
+    },
+    {
+      "path": "documents/alice/手写面试笔记.png",
+      "sha256": "0cb584ebf2176949ad6ea310e3bd6940fe5d19eabbed24b5c7066b450a6b58a2",
+      "bytes": 53939
+    },
+    {
+      "path": "documents/alice/数据仓库课件.pdf",
+      "sha256": "fd6a102bde1f3484c5c5118e7967c59ea02d6eaf92d5e1be535e30007e2d280f",
+      "bytes": 2374
+    },
+    {
+      "path": "documents/alice/数据分析实习简历.pdf",
+      "sha256": "e7cd1ddcf8c6f8e0de338d87d73caf15b75842ae5709b0e0f863359c8841126c",
+      "bytes": 2156
+    },
+    {
+      "path": "documents/alice/数据库优化记录.pdf",
+      "sha256": "13846fd70ab8d3d6a6a62aee6f53bf75fcf704b53f96d8673aaa1d7c6396981c",
+      "bytes": 1933
+    },
+    {
+      "path": "documents/alice/机器学习课程笔记.md",
+      "sha256": "ef71f1f5a5f26d52caf13d9fb51e930eec58ae039aaf168775089a795bccb606",
+      "bytes": 468
+    },
+    {
+      "path": "documents/alice/概率论复习提纲.txt",
+      "sha256": "18c8c31727b40e697049b66d803d7fac60756322d92b05506693b15ad82ff3da",
+      "bytes": 372
+    },
+    {
+      "path": "documents/alice/模型推理服务性能报告.md",
+      "sha256": "668802445574cf0c7e6e6827189428697cfd197207dfd6a5ebd9b20e4f9fd0e2",
+      "bytes": 389
+    },
+    {
+      "path": "documents/alice/模拟笔试题.docx",
+      "sha256": "e967a7a55efc0bdf70dbdf2994763384041194a397d7fe38a2dba8fe92b00ac2",
+      "bytes": 36841
+    },
+    {
+      "path": "documents/alice/系统设计课程讲义.pptx",
+      "sha256": "3d783c9446298376dff1b968d9e425b2665b8a2af6615042138ee1d76d393856",
+      "bytes": 31190
+    },
+    {
+      "path": "documents/alice/缓存一致性学习总结.md",
+      "sha256": "abd59ba12e18cfdeffadad930f04441579c597d1cdfeed747a0ea972442b5ff7",
+      "bytes": 410
+    },
+    {
+      "path": "documents/alice/网关限流配置说明.md",
+      "sha256": "1826a1659ca319bda50137494f4fcf5b50b6bfa3c45592c42643ea62cdc45b94",
+      "bytes": 420
+    },
+    {
+      "path": "documents/alice/限流算法对比笔记.md",
+      "sha256": "5979d50e4ed617bf04b7d7103ff8b1845a1cdb60a864f953e34e32221ff526ae",
+      "bytes": 369
+    },
+    {
+      "path": "documents/alice/面试题整理.md",
+      "sha256": "baff229289c7e2e21fdff88d4c1db2966d994bc130fa14001e37f7961e76e999",
+      "bytes": 414
+    },
+    {
+      "path": "documents/alice/项目A架构方案_v1.md",
+      "sha256": "f9fafd87dc9785e727f1dc94c1866bc76aab1ae07887c610307f3fc65477a5b8",
+      "bytes": 224
+    },
+    {
+      "path": "documents/alice/项目A架构方案_v2.md",
+      "sha256": "5faa022543b68a5a207f46f2d4f64f12ad4ecbffa3da53149f8fb18966a89dfb",
+      "bytes": 309
+    },
+    {
+      "path": "documents/bob/产品经理求职笔记.md",
+      "sha256": "452c6739ada08e416f1d4dd00ba072237f6e3a43330c2ec62f8284ea74b0b176",
+      "bytes": 327
+    },
+    {
+      "path": "documents/bob/优惠券系统方案_v1.md",
+      "sha256": "3fff5631b2606db6d2892449b8a407d247ac5bddfbe5a84e093ffb3cc3fe12a0",
+      "bytes": 219
+    },
+    {
+      "path": "documents/bob/优惠券系统方案_v2.md",
+      "sha256": "a27fb421b4ca353905cd4a0f5453b1091a5ed648e493971d4e98a8cdbd04567e",
+      "bytes": 340
+    },
+    {
+      "path": "documents/bob/数据分析课程作业.docx",
+      "sha256": "9d89c288e367c3e27b8da8193891323cd70edd3559346467ec8dc84b5e48f76c",
+      "bytes": 36845
+    },
+    {
+      "path": "documents/bob/模拟简历_产品实习.pdf",
+      "sha256": "31b663a22433564b8fbd2b5fc8adb6708b8965fe8ba1a299fd2a9b0e3612ea19",
+      "bytes": 1998
+    },
+    {
+      "path": "documents/bob/用户增长实验记录.md",
+      "sha256": "78e50a3d912f1f0a9492b9ffca298ed45245babc2b9c31a4e4bd3d9539997420",
+      "bytes": 382
+    },
+    {
+      "path": "documents/bob/用户增长项目复盘.md",
+      "sha256": "3dbfa37ddf53fb851191304c21f872d9f8eaafc07d168d6d38345fce20caf1f3",
+      "bytes": 404
+    },
+    {
+      "path": "documents/bob/竞品分析报告.md",
+      "sha256": "efd55535543e556ecca1a22040710e47e3c4889e3b62104cf46d2256d2ec7526",
+      "bytes": 282
+    },
+    {
+      "path": "documents/bob/需求评审笔记.docx",
+      "sha256": "5427aee985576121bf13389e1ffc0e9f70c60ad7c2c06253aa30dbad3e98c264",
+      "bytes": 36863
+    },
+    {
+      "path": "documents/bob/面试复盘.txt",
+      "sha256": "86ef5053c16b1dbdeb17812644f4d8c2bbb4e44e137241a7ec6829c138b1f7dd",
+      "bytes": 268
+    },
+    {
+      "path": "documents/bob/面试复盘_二面.txt",
+      "sha256": "282018aa972452d7f9ad0150861c0b0b37305b87dfd8effc26d8ae471b8bd469",
+      "bytes": 336
+    },
+    {
+      "path": "documents/bob/项目架构图.png",
+      "sha256": "f8312c2149a09383275ef182b4ce6235e72513a1f5b62c3f0f0357146781292f",
+      "bytes": 36558
+    },
+    {
+      "path": "documents/carol/React项目复盘.md",
+      "sha256": "fafe9381724a70b8aadb7c3143fa3f28186de4ecec3ca6d5b96299ebf9c50218",
+      "bytes": 305
+    },
+    {
+      "path": "documents/carol/前端性能优化笔记.md",
+      "sha256": "34d84b659486f349f430a3d4dcd359f8b6d405c13cca250c3db1ca101483ce19",
+      "bytes": 287
+    },
+    {
+      "path": "documents/carol/实习项目设计_v1.md",
+      "sha256": "003c47bd3988893e2f360922fccfd28f8cf724e56bae1828f9bc76a1b545727a",
+      "bytes": 221
+    },
+    {
+      "path": "documents/carol/实习项目设计_v2.md",
+      "sha256": "2a86c29f21136e145ea57df45224ff5a0fb64970e9d5b5df2a7b62cb0e272819",
+      "bytes": 255
+    },
+    {
+      "path": "documents/carol/性能测试报告.pdf",
+      "sha256": "283a9ded6a3f0629528f07274f4be1e8f79758aedbd27acc82d1d9a4be50b1e8",
+      "bytes": 1855
+    },
+    {
+      "path": "documents/carol/手写面试笔记.png",
+      "sha256": "5ecc93248bed4dc860c95558180591c685f2c1f4fe9c93f65f36f9ba0d382c3d",
+      "bytes": 62237
+    },
+    {
+      "path": "documents/carol/简历_前端实习.md",
+      "sha256": "d5b01989cc72040dd60b4f1298bb0488a7473fc8daaf79ea8f87460558c30eed",
+      "bytes": 344
+    },
+    {
+      "path": "documents/carol/算法刷题计划.txt",
+      "sha256": "41ce772ca96391da75da832b14994b596d2c91630b22797c3c90e87a97452765",
+      "bytes": 180
+    },
+    {
+      "path": "documents_manifest.jsonl",
+      "sha256": "f57658d48826802aaec17f3130702cae94b2212e0b4ce2c972d3d32ccf2a7ccc",
+      "bytes": 9062
+    },
+    {
+      "path": "qa.jsonl",
+      "sha256": "2cac62953cda8a88136807f3d657e9e524220c3231350df8580dd083f83b5ca3",
+      "bytes": 24657
+    },
+    {
+      "path": "qa_legacy_v1.jsonl",
+      "sha256": "088f98ad21da8795bf41f78170ffa24e8163bedddd6dfc26901b7ccd9937ba5b",
+      "bytes": 6264
+    },
+    {
+      "path": "qa_v2.jsonl",
+      "sha256": "d9c11411ca68cb2e70af3899e4d2066fe7d5dd3d67fcbfccf7a0bf79f8fa5f0e",
+      "bytes": 18393
+    }
+  ],
+  "file_count": 44
+}

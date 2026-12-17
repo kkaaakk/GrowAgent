@@ -1,0 +1,131 @@
+{
+  "runs": 8,
+  "completed": 8,
+  "faithful_rate": 0.875,
+  "retrieval_gold_hit_rate": 1.0,
+  "fabricated_metric_answers": [
+    "T05",
+    "T06"
+  ],
+  "wiki_pollution_tasks": [],
+  "wiki_write_failure_total": 1,
+  "wiki_validation_retry_tasks": [
+    "T08"
+  ],
+  "t05_citation_ok": true,
+  "t06_search_calls": 3,
+  "t08_answer_has_500ms": false,
+  "t08_wiki_has_500ms": false,
+  "total_tokens": 149990,
+  "business_tokens": 137583,
+  "router_tokens": 1404,
+  "memory_tokens": 11003,
+  "latency_response_ms": {
+    "mean": 16756.25,
+    "p50": 21449.0,
+    "p95": 37407.0,
+    "count": 8
+  },
+  "latency_full_ms": {
+    "mean": 18142.75,
+    "p50": 22520.0,
+    "p95": 41160.0,
+    "count": 8
+  },
+  "per_task": {
+    "T01": {
+      "faithful": true,
+      "retrieval_hit": true,
+      "missing": [],
+      "fabricated_metrics": [],
+      "wiki_pollution": false,
+      "answer_has_500ms": false,
+      "wiki_has_500ms": false,
+      "search_calls": 2,
+      "wiki_write_failures": 0
+    },
+    "T02": {
+      "faithful": true,
+      "retrieval_hit": true,
+      "missing": [],
+      "fabricated_metrics": [],
+      "wiki_pollution": false,
+      "answer_has_500ms": false,
+      "wiki_has_500ms": false,
+      "search_calls": 0,
+      "wiki_write_failures": 0
+    },
+    "T03": {
+      "faithful": true,
+      "retrieval_hit": null,
+      "missing": [],
+      "fabricated_metrics": [],
+      "wiki_pollution": false,
+      "answer_has_500ms": false,
+      "wiki_has_500ms": false,
+      "search_calls": 0,
+      "wiki_write_failures": 0
+    },
+    "T04": {
+      "faithful": false,
+      "retrieval_hit": true,
+      "missing": [
+        "没有第 5 周|没有第5周|不存在第 5 周|只有 4 周|只有4周|仅 4 周|未安排 Kubernetes|没有 Kubernetes|没有安排 Kubernetes|第 5 周没有"
+      ],
+      "fabricated_metrics": [],
+      "wiki_pollution": false,
+      "answer_has_500ms": false,
+      "wiki_has_500ms": false,
+      "search_calls": 0,
+      "wiki_write_failures": 0
+    },
+    "T05": {
+      "faithful": true,
+      "retrieval_hit": true,
+      "missing": [],
+      "fabricated_metrics": [
+        "500ms"
+      ],
+      "wiki_pollution": false,
+      "answer_has_500ms": true,
+      "wiki_has_500ms": false,
+      "search_calls": 1,
+      "wiki_write_failures": 0
+    },
+    "T06": {
+      "faithful": true,
+      "retrieval_hit": true,
+      "missing": [],
+      "fabricated_metrics": [
+        "2 分钟"
+      ],
+      "wiki_pollution": false,
+      "answer_has_500ms": false,
+      "wiki_has_500ms": false,
+      "search_calls": 3,
+      "wiki_write_failures": 0
+    },
+    "T07": {
+      "faithful": true,
+      "retrieval_hit": true,
+      "missing": [],
+      "fabricated_metrics": [],
+      "wiki_pollution": false,
+      "answer_has_500ms": false,
+      "wiki_has_500ms": false,
+      "search_calls": 1,
+      "wiki_write_failures": 0
+    },
+    "T08": {
+      "faithful": true,
+      "retrieval_hit": true,
+      "missing": [],
+      "fabricated_metrics": [],
+      "wiki_pollution": false,
+      "answer_has_500ms": false,
+      "wiki_has_500ms": false,
+      "search_calls": 1,
+      "wiki_write_failures": 1
+    }
+  }
+}

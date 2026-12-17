@@ -1,0 +1,136 @@
+{
+  "experiment_id": "phase04-wiki-A_frozen-20261217T135518",
+  "module": "wiki",
+  "strategy": "A_frozen",
+  "strategy_definition": {
+    "wiki_auto_save": false,
+    "frozen_memory": true,
+    "frozen_subset": true
+  },
+  "dataset_name": "wiki-v1",
+  "dataset_version": "wiki-v1",
+  "dataset_fingerprint": "bf1cd5463168f4c28e598494181395d1cf1491c0d6aaf35ec92305b21cdc0e0e",
+  "model_id": "qwen-plus",
+  "router_model": "qwen-flash",
+  "memory_model": "qwen-flash",
+  "git_commit": "88a8ccd8ae679cf6597186502216dab1528c874d",
+  "started_at": "2026-12-17T13:55:18+08:00",
+  "finished_at": "2026-12-17T13:57:57+08:00",
+  "price_table": {
+    "qwen-plus": {
+      "input": 0.8,
+      "output": 2.0
+    },
+    "qwen-flash": {
+      "input": 0.15,
+      "output": 1.5
+    }
+  },
+  "price_note": "CNY per million tokens, DashScope 2026-12-16 Beijing non-thinking; qwen-plus input 0.8/output 2.0, qwen-flash input 0.15/output 1.5; cached tokens recorded separately and costed at full input price.",
+  "config": {
+    "database_url": "postgresql+psycopg://por:por-local-dev@127.0.0.1:55493/grow_phase04_wiki",
+    "workspace": "C:\\codex_workspace\\Public Opinion Research V2\\.tmp\\phase04\\wiki\\A_frozen\\workspace",
+    "user": "wiki_a_frozen",
+    "collection": "grow_knowledge_phase04_wiki",
+    "wiki_auto_save": false,
+    "frozen_memory": true,
+    "frozen_subset": true,
+    "limit": null
+  },
+  "documents": [
+    {
+      "path": "alice/PulseFlow项目设计.md",
+      "title": "PulseFlow 核心设计",
+      "document_id": "9b73521e7ea444d2a2b5bf5f489693ca",
+      "status": "ready",
+      "chunks": 4,
+      "duplicate": false
+    },
+    {
+      "path": "alice/数据分析实习简历.pdf",
+      "title": "数据分析实习简历",
+      "document_id": "05e0d865ea3d498e8b89245e44e46e76",
+      "status": "ready",
+      "chunks": 3,
+      "duplicate": false
+    },
+    {
+      "path": "alice/机器学习课程笔记.md",
+      "title": "机器学习课程笔记",
+      "document_id": "e484c568383f439581686b1856097e8d",
+      "status": "ready",
+      "chunks": 4,
+      "duplicate": false
+    }
+  ],
+  "runs": 6,
+  "summary": {
+    "runs": 6,
+    "initial_runs": 3,
+    "follow_up_runs": 3,
+    "should_distill_tasks": 3,
+    "should_not_distill_tasks": 0,
+    "auto_distill_success_rate": 0.0,
+    "false_write_rate": null,
+    "wiki_key_fact_accuracy": null,
+    "info_coverage_rate": 0.0,
+    "incremental_update_success_rate": null,
+    "old_value_residue_rate": null,
+    "old_value_residue_among_updated_pages": null,
+    "duplicate_pages_total": 0,
+    "cross_session_reuse_accuracy": 0.3333,
+    "reuse_count": 3,
+    "fabricated_wiki_tasks": [],
+    "fabricated_fact_rate": 0.0,
+    "blocked_write_attempts": 1,
+    "write_agents": [
+      "manager"
+    ],
+    "tokens": {
+      "initial_total": 44722,
+      "initial_business": 44162,
+      "initial_memory": 0,
+      "initial_router": 560,
+      "initial_cached": 26048,
+      "follow_total": 17709,
+      "follow_business": 17210,
+      "follow_memory": 0,
+      "reuse_total": 17709,
+      "total": 62431
+    },
+    "cost_cny": {
+      "initial": 0.038566,
+      "follow_up": 0.015342,
+      "reuse": 0.015342,
+      "total": 0.053908
+    },
+    "latency_initial_response_ms": {
+      "mean": 21367.0,
+      "p50": 21335.0,
+      "p95": 32132.0,
+      "count": 3
+    },
+    "latency_initial_full_ms": {
+      "mean": 21367.0,
+      "p50": 21335.0,
+      "p95": 32132.0,
+      "count": 3
+    },
+    "latency_follow_response_ms": {
+      "mean": 10511.33,
+      "p50": 9313.0,
+      "p95": 15375.0,
+      "count": 3
+    },
+    "latency_follow_full_ms": {
+      "mean": 10511.33,
+      "p50": 9313.0,
+      "p95": 15375.0,
+      "count": 3
+    },
+    "memory_update_ms_mean": 0,
+    "tool_calls_mean_initial": 2.0,
+    "wiki_reads_mean_reuse": 0.667,
+    "rag_searches_mean_reuse": 0.333
+  }
+}

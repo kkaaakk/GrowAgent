@@ -1,0 +1,30 @@
+{
+  "runs": 4,
+  "completed": 4,
+  "single_model_input_tokens_mean": 7470.25,
+  "peak_context_tokens_mean": 7470.25,
+  "peak_context_tokens_max": 11693,
+  "cumulative_input_tokens": 103027,
+  "cumulative_output_tokens": 2443,
+  "cumulative_total_tokens": 105470,
+  "summary_extra_tokens": 0,
+  "final_qa_accuracy": 0.75,
+  "evidence_reread_attempt_rate": 1.0,
+  "evidence_reread_success_rate": 1.0,
+  "extra_tool_calls_mean": 2.25,
+  "tool_calls_mean": 3.75,
+  "latency_response_ms": {
+    "mean": 15851.5,
+    "p50": 16116.0,
+    "p95": 19492.0,
+    "count": 4
+  },
+  "latency_full_ms": {
+    "mean": 15851.5,
+    "p50": 16116.0,
+    "p95": 19492.0,
+    "count": 4
+  },
+  "cost_cny": 0.087307,
+  "document_retrieval_gold_hit_rate": 1.0
+}

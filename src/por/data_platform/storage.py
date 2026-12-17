@@ -13,7 +13,9 @@ class LocalStorage:
         self.root = root.resolve()
 
     def _path(self, name: str) -> Path:
-        if not re.fullmatch(r"[0-9a-f]{32}\.(pdf|md|json|txt|png)", name):
+        if not re.fullmatch(
+            r"[0-9a-f]{32}\.(pdf|md|markdown|json|txt|png|jpe?g|docx|pptx)", name
+        ):
             raise StorageError("Invalid knowledge file storage path.")
         path = self.root / name
         if path.is_symlink():
@@ -44,6 +46,9 @@ class LocalStorage:
             raise StorageError(
                 f"Could not read the original file. {exc.strerror}"
             ) from exc
+
+    def exists(self, name: str) -> bool:
+        return self._path(name).is_file()
 
     def remove(self, name: str) -> None:
         path = self._path(name)

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from contextlib import suppress
 from time import perf_counter
 from uuid import UUID
@@ -19,8 +20,19 @@ from por.events import frame
 from por.harness import HOOKS, Invocation
 from por.plugins import mcp_tools
 from por.sessions import Turn, visible_history
+from por.workspace import Workspace
 
 log = logging.getLogger(__name__)
+EXPLICIT_SAVE = re.compile(
+    r"(保存|记录|写入|沉淀|更新|整理|记住).{0,16}(wiki|页面|笔记|文档|成果)"
+    r"|(wiki|页面|笔记|文档).{0,16}(保存|记录|写入|沉淀|更新|整理)",
+    re.IGNORECASE,
+)
+NO_SAVE = re.compile(
+    r"(不要|不用|别|无需|不需要|甭).{0,10}(保存|记录|写入|沉淀|整理|创建|更新|记)"
+    r"|(本轮|这次).{0,8}(不要|不用|别).{0,8}(保存|记录|沉淀)",
+    re.IGNORECASE,
+)
 
 
 class Chat(BaseModel):
@@ -32,7 +44,7 @@ class Chat(BaseModel):
     stream: bool = False
 
 
-async def answer(turn, client, message, snapshot, tools):
+async def answer(turn, client, message, snapshot, tools, wiki_auto_save=True):
     run = turn.memory
     start = business_agents(client, run, tools)[turn.route]
     run.emit("agent", agent=start.name)
@@ -40,8 +52,8 @@ async def answer(turn, client, message, snapshot, tools):
         context=Invocation(run),
         session=turn.session,
         hooks=HOOKS,
-        run_config=business_config(turn, snapshot),
-        max_turns=12,
+        run_config=business_config(turn, snapshot, wiki_auto_save, message),
+        max_turns=16,
     )
     if run.events is None:
         result = await Runner.run(start, message, **options)
@@ -83,6 +95,7 @@ async def answer(turn, client, message, snapshot, tools):
 
 async def execute(turn: Turn, message, memory, servers):
     run = turn.memory
+    run.user_message = message
     stats = {}
     try:
         async with models.model_client(run.settings) as client:
@@ -103,8 +116,33 @@ async def execute(turn: Turn, message, memory, servers):
                         type(exc).__name__,
                     )
             await compress(client, turn, history)
+            try:
+                space = Workspace.get(run.settings).user(run.user_id)
+                preferences = await asyncio.to_thread(space.preferences)
+            except Exception as exc:
+                preferences = {"wiki_auto_save": True}
+                log.warning(
+                    "Preferences read failed run=%s error=%s",
+                    run.run_id,
+                    type(exc).__name__,
+                )
+            stats["wiki"] = {
+                "auto_save": preferences["wiki_auto_save"],
+                "explicit_save": bool(EXPLICIT_SAVE.search(message)),
+                "no_save": bool(NO_SAVE.search(message)),
+            }
+            run.wiki_auto_save = preferences["wiki_auto_save"]
+            run.wiki_explicit_save = stats["wiki"]["explicit_save"]
+            run.wiki_no_save = stats["wiki"]["no_save"]
             async with mcp_tools(servers) as tools:
-                output = await answer(turn, client, message, snapshot, tools)
+                output = await answer(
+                    turn,
+                    client,
+                    message,
+                    snapshot,
+                    tools,
+                    preferences["wiki_auto_save"],
+                )
         turn.usage = await run.budget.finish()
         turn.usage["memory"] = stats
         result = await turn.save("completed")

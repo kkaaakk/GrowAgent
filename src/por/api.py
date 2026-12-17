@@ -1,21 +1,17 @@
-"""GrowAgent API and existing knowledge asset routes."""
+"""GrowAgent API and personal knowledge asset routes."""
 
 import asyncio
-import json
-import os
-import re
 from contextlib import asynccontextmanager
-from functools import lru_cache
-from secrets import compare_digest
 from typing import Annotated
 from uuid import UUID
 
 from anyio import CancelScope
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import OperationalError
 
+from por import wiki_api
+from por.auth import trusted_owner
 from por.chat import Chat, execute, frames
 from por.config import ConfigurationError, Settings
 from por.data_platform import api as knowledge_api
@@ -38,46 +34,10 @@ async def lifespan(app):
 
 app = FastAPI(title="GrowAgent", lifespan=lifespan)
 app.state.mcp_servers = ()
-_bearer = HTTPBearer(auto_error=False)
-
-
-@lru_cache(maxsize=1)
-def _tokens(raw: str) -> dict[str, str]:
-    try:
-        tokens = json.loads(raw)
-        if (
-            not isinstance(tokens, dict)
-            or not tokens
-            or any(
-                not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", owner)
-                or not isinstance(token, str)
-                or not token.isascii()
-                or not re.fullmatch(r"\S{16,256}", token)
-                for owner, token in tokens.items()
-            )
-            or len(set(tokens.values())) != len(tokens)
-        ):
-            raise ValueError
-    except ValueError:
-        raise ConfigurationError(
-            "Configure distinct owner bearer tokens in POR_API_TOKENS."
-        ) from None
-    return tokens
-
-
-def trusted_owner(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> str:
-    if credentials is not None:
-        for owner, token in _tokens(os.environ.get("POR_API_TOKENS", "")).items():
-            if compare_digest(credentials.credentials.encode(), token.encode()):
-                return owner
-    raise HTTPException(
-        401, "Bearer authentication required.", headers={"WWW-Authenticate": "Bearer"}
-    )
 
 
 app.include_router(knowledge_api.router, dependencies=[Depends(trusted_owner)])
+app.include_router(wiki_api.router, dependencies=[Depends(trusted_owner)])
 app.add_exception_handler(DocumentError, knowledge_api.document_error)
 app.add_exception_handler(StorageError, knowledge_api.storage_error)
 

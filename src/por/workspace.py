@@ -1,12 +1,15 @@
 """Per-user file workspace with guarded paths, versions and atomic writes.
 
-The workspace is a plain directory tree. Only ``memory/`` and ``documents/``
-are readable by business agents, and only ``wiki/`` is writable. Long-term
-memory is maintained by :mod:`por.memory` outside the tool layer.
+The workspace is a plain directory tree. Business agents may read ``memory/``
+and ``wiki/`` and write only ``wiki/``. Original uploads live in
+``documents/`` and are managed by the knowledge asset service; agents reach
+them through the RAG tools instead of the generic file tools. Long-term memory
+is maintained by :mod:`por.memory` outside the tool layer.
 """
 
 import asyncio
 import hashlib
+import json
 import os
 import re
 import tempfile
@@ -17,10 +20,12 @@ from pathlib import Path, PurePosixPath
 
 from por.config import Settings
 
-READ_ROOTS = ("memory", "wiki", "documents")
+READ_ROOTS = ("memory", "wiki")
 WRITE_ROOTS = ("wiki",)
+STORAGE_ROOTS = ("memory", "wiki", "documents")
 PROFILE = "memory/profile.md"
 PROGRESS = "memory/progress.md"
+PREFERENCES = "settings.json"
 TEXT_SUFFIXES = frozenset(
     {
         ".md",
@@ -128,16 +133,18 @@ class UserWorkspace:
         max_bytes: int,
         read_chars: int,
         list_limit: int = 200,
+        wiki_auto_save: bool = True,
     ):
         self.root = root
         self.max_bytes = max_bytes
         self.read_chars = read_chars
         self.list_limit = list_limit
+        self.wiki_auto_save = wiki_auto_save
         self._write_lock = asyncio.Lock()
 
     def ensure(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
-        for name in READ_ROOTS:
+        for name in STORAGE_ROOTS:
             path = self.root / name
             if path.is_symlink():
                 raise PathDenied("Workspace directories may not be symbolic links.")
@@ -179,7 +186,7 @@ class UserWorkspace:
             return self.root
         top = parts[0]
         if top not in READ_ROOTS:
-            raise PathDenied("Only memory/, wiki/ and documents/ are accessible.")
+            raise PathDenied("Business agents may read only memory/ and wiki/.")
         if write and top not in WRITE_ROOTS:
             raise PathDenied("Business agents may write only to wiki/.")
         current = self.root
@@ -200,6 +207,68 @@ class UserWorkspace:
             modified=int(stat.st_mtime),
         )
 
+    def documents(self) -> Path:
+        """The private directory owned by the knowledge asset service."""
+        self.ensure()
+        path = self.root / "documents"
+        if path.is_symlink():
+            raise PathDenied("The documents directory may not be a symbolic link.")
+        return path
+
+    def preferences(self) -> dict:
+        self.ensure()
+        path = self.root / PREFERENCES
+        values = {"wiki_auto_save": self.wiki_auto_save}
+        if not path.exists():
+            return values
+        if path.is_symlink() or path.stat().st_size > 16384:
+            raise PathDenied("The user settings file is invalid.")
+        try:
+            stored = json.loads(path.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            return values
+        if isinstance(stored, dict) and isinstance(stored.get("wiki_auto_save"), bool):
+            values["wiki_auto_save"] = stored["wiki_auto_save"]
+        return values
+
+    def set_preferences(self, values: dict) -> dict:
+        self.ensure()
+        data = json.dumps(values, ensure_ascii=False, sort_keys=True).encode("utf8")
+        if len(data) > 16384:
+            raise PathDenied("The user settings file is too large.")
+        self._atomic(
+            self.root / PREFERENCES, data, expected=None, exclusive=False
+        )
+        return self.preferences()
+
+    def derived_write(self, relative: str, content: str) -> dict:
+        """Atomically replace a derived file (the Wiki index) under the write root."""
+        self.ensure()
+        path = self.resolve(relative, write=True)
+        data = self._encode(content)
+        version = self._atomic(path, data, expected=None, exclusive=False)
+        return dict(
+            path=path.relative_to(self.root).as_posix(),
+            version=version,
+            size=len(data),
+        )
+
+    def remove(self, relative: str, expected: str | None = None) -> None:
+        """Delete a writable file after an optional SHA-256 version check."""
+        self.ensure()
+        path = self.resolve(relative, write=True)
+        if not path.is_file() or path.is_symlink():
+            raise NotFound("The file does not exist.")
+        current = digest(path.read_bytes())
+        if expected is not None and current != expected:
+            raise VersionConflict(
+                "The file changed since it was read. Read it again.", current
+            )
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise WorkspaceError("The file could not be removed.") from exc
+
     def list(self, relative: str = ".", *, recursive: bool = False) -> dict:
         self.ensure()
         target = self.resolve(relative, allow_root=True)
@@ -210,6 +279,8 @@ class UserWorkspace:
         entries = []
         if recursive:
             for current, dirs, files in os.walk(target, followlinks=False):
+                if Path(current) == self.root:
+                    dirs[:] = [name for name in dirs if name in READ_ROOTS]
                 dirs[:] = sorted(
                     name
                     for name in dirs
@@ -228,7 +299,9 @@ class UserWorkspace:
             entries = [
                 self._entry(path)
                 for path in sorted(target.iterdir())
-                if not path.name.startswith(".") and not path.is_symlink()
+                if not path.name.startswith(".")
+                and not path.is_symlink()
+                and (target != self.root or path.name in READ_ROOTS)
             ]
             if len(entries) > self.list_limit:
                 return dict(entries=entries[: self.list_limit], truncated=True)
@@ -245,6 +318,8 @@ class UserWorkspace:
         elif target.is_dir():
             files = []
             for current, dirs, names in os.walk(target, followlinks=False):
+                if Path(current) == self.root:
+                    dirs[:] = [name for name in dirs if name in READ_ROOTS]
                 dirs[:] = sorted(
                     name
                     for name in dirs
@@ -428,6 +503,7 @@ class Workspace:
         self.read_chars = settings.file_read_chars if settings else 6000
         self.search_results = settings.file_search_results if settings else 20
         self.list_limit = settings.file_list_limit if settings else 200
+        self.wiki_auto_save = settings.wiki_auto_save if settings else True
         self._users: dict[str, UserWorkspace] = {}
 
     @classmethod
@@ -446,5 +522,6 @@ class Workspace:
                 max_bytes=self.max_bytes,
                 read_chars=self.read_chars,
                 list_limit=self.list_limit,
+                wiki_auto_save=self.wiki_auto_save,
             )
         return self._users[name]

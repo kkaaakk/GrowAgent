@@ -1,6 +1,6 @@
 # Phase 03.4 · GrowAgent 前后端联合开发与 V1.0 收尾验收报告
 
-- 分支：`codex/phase-03f-frontend`（Draft PR #11，未合并 `main`）；起始同步 `origin/main` `88a8ccd` 的合并提交 `eede72d`；本阶段提交 SHA 见 PR #11 最新 commit（报告内的主提交与报告提交 SHA 在交付时补充）。
+- 分支：`codex/phase-03f-frontend`（Draft PR #11，未合并 `main`）；起始同步 `origin/main` `88a8ccd` 的合并提交 `eede72d`；本阶段主提交 `5be247bebb6d3cea6067f5ab867ac1846401bf99`，本报告 SHA 更新随后的文档提交推送至同一分支。
 - 隔离环境：PostgreSQL 数据库 `grow_phase034`、Milvus Collection `grow_phase034_v1`、工作空间 `.tmp/phase034/workspace`；复用本机 PostgreSQL（55493）、Milvus（19530）与已有 BGE-M3 / Docling 缓存，未使用 Phase 04 的评测库、数据或脚本，未修改原工作区（`Public Opinion Research V2`）。
 - 真实模型：DashScope `qwen-plus`（Router/摘要/Memory 使用 `qwen-flash` 配置），真实 BGE-M3、Docling、Milvus 与 PostgreSQL。
 

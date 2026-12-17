@@ -1,0 +1,18 @@
+{"user_id": "alice", "path": "alice/机器学习课程笔记.md", "title": "机器学习课程笔记", "file_type": "md", "sha256": "504a460b7fbb6494c9266eea2ee099a7c506421129d494eb9459e3eca4b4afa8", "bytes": 481}
+{"user_id": "alice", "path": "alice/概率论复习提纲.txt", "title": "概率论复习提纲", "file_type": "txt", "sha256": "c7fd91315046e039e6e0e96b8f865e4a8e5e53660447c80dcd8966f356726aba", "bytes": 379}
+{"user_id": "alice", "path": "alice/数据分析实习简历.pdf", "title": "数据分析实习简历", "file_type": "pdf", "sha256": "e7cd1ddcf8c6f8e0de338d87d73caf15b75842ae5709b0e0f863359c8841126c", "bytes": 2156}
+{"user_id": "alice", "path": "alice/PulseFlow项目设计.md", "title": "PulseFlow 核心设计", "file_type": "md", "sha256": "ab4bc8ab7e206e01dfcc09f6253859284735d6ef308703c609902e514659377f", "bytes": 490}
+{"user_id": "alice", "path": "alice/Agent项目设计.md", "title": "学习助手 Agent 项目设计", "file_type": "md", "sha256": "203474cb5bee19627175bda7accf25db8f4431fc502df073071049bec0c4e913", "bytes": 526}
+{"user_id": "alice", "path": "alice/缓存一致性学习总结.md", "title": "缓存一致性学习总结", "file_type": "md", "sha256": "a35d2d68b1fe40d6a13d0ff906f610bcb8ced4155f473f1400f198bae5d173e1", "bytes": 423}
+{"user_id": "alice", "path": "alice/面试题整理.md", "title": "后端面试题整理", "file_type": "md", "sha256": "76c0ba307bca4ebe0e5efb1361a8fbfc6b7f01f43623163a54119b41fc3d59fa", "bytes": 424}
+{"user_id": "alice", "path": "alice/数据仓库课件.pdf", "title": "数据仓库课件", "file_type": "pdf", "sha256": "fd6a102bde1f3484c5c5118e7967c59ea02d6eaf92d5e1be535e30007e2d280f", "bytes": 2374}
+{"user_id": "alice", "path": "alice/系统设计课程讲义.pptx", "title": "系统设计课程讲义", "file_type": "pptx", "sha256": "3d783c9446298376dff1b968d9e425b2665b8a2af6615042138ee1d76d393856", "bytes": 31190}
+{"user_id": "alice", "path": "alice/手写面试笔记.png", "title": "手写面试笔记", "file_type": "png", "sha256": "0cb584ebf2176949ad6ea310e3bd6940fe5d19eabbed24b5c7066b450a6b58a2", "bytes": 53939}
+{"user_id": "alice", "path": "alice/模拟笔试题.docx", "title": "模拟笔试题", "file_type": "docx", "sha256": "e967a7a55efc0bdf70dbdf2994763384041194a397d7fe38a2dba8fe92b00ac2", "bytes": 36841}
+{"user_id": "alice", "path": "alice/学习计划.txt", "title": "学习计划", "file_type": "txt", "sha256": "b566170292bfab9267470bd8af8922be3c3adf19b94deaf01e8f2b1e438483c0", "bytes": 218}
+{"user_id": "bob", "path": "bob/产品经理求职笔记.md", "title": "产品经理求职笔记", "file_type": "md", "sha256": "45122164fea461a9e4614221303fb80c78b9e837421c5d739a0c68017cecb1be", "bytes": 340}
+{"user_id": "bob", "path": "bob/模拟简历_产品实习.pdf", "title": "模拟简历_产品实习", "file_type": "pdf", "sha256": "31b663a22433564b8fbd2b5fc8adb6708b8965fe8ba1a299fd2a9b0e3612ea19", "bytes": 1998}
+{"user_id": "bob", "path": "bob/用户增长项目复盘.md", "title": "用户增长项目复盘", "file_type": "md", "sha256": "13b07225d37827790fae750250aa9013133a7066a715067f6bcdfa9c3258e5aa", "bytes": 421}
+{"user_id": "bob", "path": "bob/数据分析课程作业.docx", "title": "数据分析课程作业", "file_type": "docx", "sha256": "9d89c288e367c3e27b8da8193891323cd70edd3559346467ec8dc84b5e48f76c", "bytes": 36845}
+{"user_id": "bob", "path": "bob/面试复盘.txt", "title": "面试复盘", "file_type": "txt", "sha256": "f53a046e43e98f9a1584b17545773b7f7c217d4288ef940671b5265051ab830b", "bytes": 275}
+{"user_id": "bob", "path": "bob/项目架构图.png", "title": "项目架构图", "file_type": "png", "sha256": "f8312c2149a09383275ef182b4ce6235e72513a1f5b62c3f0f0357146781292f", "bytes": 36558}

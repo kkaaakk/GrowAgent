@@ -25,6 +25,11 @@ class RunMemory:
     delegated: set[str] = field(default_factory=set)
     events: asyncio.Queue | None = None
     evidence_ids: set[str] = field(default_factory=set)
+    wiki_auto_save: bool = True
+    wiki_explicit_save: bool = False
+    wiki_no_save: bool = False
+    rag_searches: int = 0
+    user_message: str = ""
 
     def __post_init__(self):
         self.budget = Budget(self.settings)
@@ -47,6 +52,7 @@ class RunMemory:
 @dataclass
 class Invocation:
     memory: RunMemory
+    wiki_write: bool = True
     inline_refs: set[str] = field(default_factory=set)
     _shown_ranges: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
 

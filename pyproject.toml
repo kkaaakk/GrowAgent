@@ -9,6 +9,7 @@ dependencies = [
     "asyncpg>=0.30,<1",
     "fastapi==0.138.0",
     "httpx==0.28.1",
+    "numpy>=1.26,<3",
     "openai==3.31.0",
     "openai-agents==0.24.0",
     "pillow==12.2.0",
@@ -16,6 +17,7 @@ dependencies = [
     "psycopg[binary]==3.3.6",
     "pydantic==2.14.1",
     "python-multipart==0.0.34",
+    "pyyaml>=6,<7",
     "sqlalchemy[asyncio]>=2,<3",
     "uvicorn==0.34.3",
 ]
@@ -23,6 +25,18 @@ dependencies = [
 [dependency-groups]
 dev = ["pytest>=8,<9", "ruff>=0.11,<1"]
 memory = ["mem0ai==2.2.1"]
+rag = [
+    "docling[rapidocr]==2.159.0",
+    "docling-slim==2.159.0",
+    "docling-core==2.110.0",
+    "docling-ibm-models==4.0.5",
+    "docling-parse==7.29.1",
+    "rapidocr==3.10.1",
+    "onnxruntime==1.32.0",
+    "FlagEmbedding==1.4.2",
+    "pymilvus==3.0.5",
+    "langchain-text-splitters==1.2.0",
+]
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]

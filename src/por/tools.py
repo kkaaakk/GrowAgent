@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx
@@ -10,6 +11,7 @@ from agents import RunContextWrapper, function_tool
 from agents.tool_context import ToolContext
 from pydantic import Field, ValidationError
 
+from por import wiki
 from por.config import ConfigurationError
 from por.data_platform import evidence
 from por.harness import Invocation, tool_call
@@ -32,6 +34,56 @@ def failure(error: WorkspaceError) -> str:
     return json.dumps(
         {"error": error.code, "detail": str(error)}, ensure_ascii=False
     )
+
+
+def _index_warning(index: dict) -> dict:
+    if index.get("error"):
+        return {"index_updated": False, "index_error": index["error"]}
+    return {"index_updated": True, "index_pages": index.get("pages")}
+
+
+def _authorised_text(run) -> str:
+    parts = [getattr(run, "user_message", "") or ""]
+    try:
+        if run.evidence_ids:
+            parts.extend(record.text for record in run.records(list(run.evidence_ids)))
+    except Exception:
+        # The current Run still has the user message and page body; a failed
+        # evidence lookup must not turn a legitimate write into a crash.
+        pass
+    return "\n\n".join(parts)
+
+
+def _create_wiki(space, path: str, content: str, run) -> dict:
+    relative = wiki.member_path(path)
+    prepared = wiki.prepare_page(
+        content, run=run, fallback_title=Path(relative).stem
+    )
+    wiki.validate_metrics(prepared, _authorised_text(run))
+    result = space.create(wiki.workspace_path(relative), prepared)
+    try:
+        index = wiki.refresh_index(space)
+    except Exception as exc:
+        index = {"error": f"{type(exc).__name__}"}
+    return {**result, "path": f"wiki/{relative}", **_index_warning(index)}
+
+
+def _edit_wiki(space, path: str, content: str, expected: str, run) -> dict:
+    relative = wiki.member_path(path)
+    existing = space.read(wiki.workspace_path(relative))["content"]
+    prepared = wiki.prepare_page(
+        content,
+        run=run,
+        existing=existing,
+        fallback_title=Path(relative).stem,
+    )
+    wiki.validate_metrics(prepared, _authorised_text(run))
+    result = space.edit(wiki.workspace_path(relative), prepared, expected)
+    try:
+        index = wiki.refresh_index(space)
+    except Exception as exc:
+        index = {"error": f"{type(exc).__name__}"}
+    return {**result, "path": f"wiki/{relative}", **_index_warning(index)}
 
 
 @function_tool(strict_mode=False, failure_error_function=None)
@@ -93,12 +145,31 @@ async def write_file(
     path: FilePath,
     content: FileContent,
 ) -> str:
-    """在 wiki/ 创建新文件。已存在的文件请先 read_file 再用 edit_file。memory/ 与 documents/ 只读。"""
+    """在 wiki/ 创建新 Wiki 页面，必须包含 YAML Front Matter（title、summary、tags）。"""
+    invocation = context.context
+    if not invocation.wiki_write:
+        return '{"error":"write_forbidden","detail":"Delegated agents cannot write the Wiki."}'
+    run = invocation.memory
+    if run.wiki_no_save:
+        return '{"error":"wiki_no_save","detail":"The user asked not to save in this turn."}'
+    if not run.wiki_auto_save and not run.wiki_explicit_save:
+        return '{"error":"wiki_auto_save_disabled","detail":"Only an explicit user request can write the Wiki now."}'
     try:
         async with tool_call(context, search=False):
             space = workspace(context)
             async with space.writing():
-                result = await asyncio.to_thread(space.create, path, content)
+                result = await asyncio.to_thread(
+                    _create_wiki, space, path, content, invocation.memory
+                )
+    except wiki.WikiPathError as exc:
+        return json.dumps(
+            {"error": "path_denied", "detail": str(exc)}, ensure_ascii=False
+        )
+    except wiki.WikiMetadataError as exc:
+        return json.dumps(
+            {"error": "wiki_metadata_invalid", "detail": str(exc)},
+            ensure_ascii=False,
+        )
     except WorkspaceError as exc:
         return failure(exc)
     return json.dumps(result, ensure_ascii=False)
@@ -111,14 +182,36 @@ async def edit_file(
     content: FileContent,
     expected_version: FileVersion,
 ) -> str:
-    """修改 wiki/ 已有文件。expected_version 必须来自最近一次 read_file，避免覆盖并发修改。"""
+    """修改 wiki/ 已有页面。expected_version 必须来自最近一次 read_file。"""
+    invocation = context.context
+    if not invocation.wiki_write:
+        return '{"error":"write_forbidden","detail":"Delegated agents cannot write the Wiki."}'
+    run = invocation.memory
+    if run.wiki_no_save:
+        return '{"error":"wiki_no_save","detail":"The user asked not to save in this turn."}'
+    if not run.wiki_auto_save and not run.wiki_explicit_save:
+        return '{"error":"wiki_auto_save_disabled","detail":"Only an explicit user request can write the Wiki now."}'
     try:
         async with tool_call(context, search=False):
             space = workspace(context)
             async with space.writing():
                 result = await asyncio.to_thread(
-                    space.edit, path, content, expected_version
+                    _edit_wiki,
+                    space,
+                    path,
+                    content,
+                    expected_version,
+                    invocation.memory,
                 )
+    except wiki.WikiPathError as exc:
+        return json.dumps(
+            {"error": "path_denied", "detail": str(exc)}, ensure_ascii=False
+        )
+    except wiki.WikiMetadataError as exc:
+        return json.dumps(
+            {"error": "wiki_metadata_invalid", "detail": str(exc)},
+            ensure_ascii=False,
+        )
     except WorkspaceError as exc:
         return failure(exc)
     return json.dumps(result, ensure_ascii=False)

@@ -44,7 +44,10 @@ def test_create_read_search_and_isolation(tmp_path):
         "wiki/notes/plan.md"
     ]
     assert alice.search("SQL")["matches"][0]["line"] == 2
-    assert alice.list(".")["entries"][0]["path"] == "documents"
+    assert [e["path"] for e in alice.list(".")["entries"]] == ["memory", "wiki"]
+    assert (alice.root / "documents").is_dir()
+    with pytest.raises(PathDenied):
+        alice.read("documents/report.pdf")
 
     bob = space(tmp_path, "bob")
     assert bob.list("wiki")["entries"] == []

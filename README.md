@@ -1,8 +1,8 @@
 # GrowAgent
 
-GrowAgent 为大学生和职场新人提供学习辅导与职业建议。一个会话可以从知识讲解和练习切换到岗位研究、求职指导和模拟面试。服务保留 Python 包名 `por`。原有知识资产 API 与冻结 RAG 实验独立保留，业务 Agent 没有接入这些语料。
+GrowAgent 为大学生和职场新人提供学习辅导与职业建议。一个会话可以从知识讲解和练习切换到岗位研究、求职指导和模拟面试。服务保留 Python 包名 `por`。Phase 03 起，每个用户拥有独立的个人资料库、成长 Wiki 与长期 Memory；旧项目的 162 份舆情资料仍作为冻结实验资产保留，不进入个人检索。
 
-Phase 02 的实现与验收记录见 [docs/PHASE_02_MEMORY.md](docs/PHASE_02_MEMORY.md)，文件式 Memory 对照实验见 [experiments/memory/RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)。
+Phase 02 的实现与验收记录见 [docs/PHASE_02_MEMORY.md](docs/PHASE_02_MEMORY.md)，Phase 03 数据中台见 [docs/PHASE_03_DATA_PLATFORM.md](docs/PHASE_03_DATA_PLATFORM.md)。文件式 Memory 对照实验见 [experiments/memory/RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)。
 
 ## 启动
 
@@ -18,7 +18,19 @@ $env:POR_API_TOKENS = '{"local":"local-development-token"}'
 uv run --locked uvicorn por.api:app --host 127.0.0.1 --port 8000
 ```
 
-先在运行服务的进程环境中安全设置 `DASHSCOPE_API_KEY`。需要联网时同时设置 `POR_ENABLE_TAVILY=true` 与 `TAVILY_API_KEY`。`POR_API_TOKENS` 把用户标识映射到互不相同的 Bearer token。示例 token 仅供本地使用。除了健康检查，业务与知识资产接口均校验 Bearer。会话、Run 和记忆按服务端认证身份隔离，原有知识资产仍由已认证操作员共享。
+个人资料 RAG 需要额外的 Docling、BGE-M3 与 Milvus。它们放在独立的 `rag` 依赖组，不安装或关闭 `POR_ENABLE_RAG` 时业务 Agent 只保留文件与 Wiki 能力：
+
+```powershell
+uv sync --locked --group rag
+uv run --group rag python -m experiments.rag.download_models --models bge-m3
+docker compose -f experiments/rag/milvus.compose.yaml up -d
+$env:POR_RAG_MILVUS_URI = 'http://127.0.0.1:19530'
+$env:POR_RAG_EMBEDDING_PATH = '.tmp/rag_models/bge-m3'
+```
+
+首次启动会自动创建 `por_app.knowledge_chunks`、知识文档新增列和 Milvus 集合 `grow_knowledge_v1`；已有 Phase 02 开发库也能通过幂等 DDL 升级。Reranker 默认关闭，不需要下载 `bge-reranker-v2-m3`。Milvus 容器与 `.tmp` 一样不提交，停止容器后向量数据可重新入库生成。启用 RAG 后请用 `uv run --group rag uvicorn ...` 启动，否则 `uv run --locked` 会按锁定文件移除实验性 RAG 包。
+
+先在运行服务的进程环境中安全设置 `DASHSCOPE_API_KEY`。需要联网时同时设置 `POR_ENABLE_TAVILY=true` 与 `TAVILY_API_KEY`。`POR_API_TOKENS` 把用户标识映射到互不相同的 Bearer token。示例 token 仅供本地使用。除了健康检查，业务接口均校验 Bearer。会话、Run、Memory、个人资料与 Wiki 按服务端认证身份隔离；旧冻结资料不通过个人 API 暴露。
 
 ## 对话示例
 
@@ -80,22 +92,25 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 ```text
 .workspace/
   users/<user_id>/
+    settings.json  # Wiki 自动沉淀开关
     memory/
       profile.md    # 稳定背景、长期目标、稳定偏好、知识基础
       progress.md   # 学习与项目进度、近期计划、待解决问题
-    wiki/           # 业务 Agent 可读写的 Markdown 笔记
-    documents/      # 用户资料，业务 Agent 只读
+    wiki/           # 业务 Agent 可读写的 Markdown 页面与程序维护的 index.md
+    documents/      # 由知识资产服务管理的原始资料
 ```
 
-`user_id` 来自 Bearer 认证，不接受工具参数。简单标识直接作为目录名，其他标识使用确定性哈希名，避免 `..` 或 Windows 保留名。Memory 只由系统更新逻辑维护；业务 Agent 可以读 `memory/` 和 `documents/`，只能写 `wiki/`。
+`user_id` 来自 Bearer 认证，不接受工具参数。简单标识直接作为目录名，其他标识使用确定性哈希名，避免 `..` 或 Windows 保留名。Memory 只由系统更新逻辑维护；业务 Agent 可以读 `memory/` 和 `wiki/`，只能写 `wiki/`。`documents/` 不开放给通用文件工具，原始资料只能通过 RAG 工具访问，上传、删除、替换由知识资产服务完成。
 
 | 工具 | 行为 |
 | --- | --- |
-| list_files | 列出目录或单个文件，不跟随符号链接 |
+| list_files | 列出 `memory/`、`wiki/`，不跟随符号链接 |
 | search_files | 按关键词匹配文件名与文本行，限制返回数量与单文件大小 |
 | read_file | 按字符偏移分页读取 UTF-8 文本，返回 `version` |
-| write_file | 仅在 `wiki/` 创建新文件，已存在时失败 |
-| edit_file | 仅在 `wiki/` 修改已有文件，必须携带最近一次 `read_file` 的 `version` |
+| write_file | 仅在 `wiki/` 创建页面；程序校验/补充 YAML 元数据并刷新索引 |
+| edit_file | 仅在 `wiki/` 修改页面，必须携带最近一次 `read_file` 的 `version` |
+| search_knowledge | 在当前用户范围内执行 Dense + BM25 + RRF 混合检索，返回真实文档、Chunk 与来源位置 |
+| read_document | 按文档与 Chunk 或字符偏移回查原文，写入当前 Run 的证据范围 |
 
 写入使用用户级 asyncio 锁与工作空间锁文件串行化，Windows 与 Linux 共用同一实现；锁文件带超时清理，只保证单机或共享本地文件系统上的尽力互斥，不是分布式锁。文件先写同目录临时文件并 `fsync`，再 `os.replace` 原子替换。版本不匹配时返回错误，不覆盖新内容。路径必须是相对路径，拒绝绝对路径、`..`、反斜杠、越权目录和符号链接。单文件默认上限 256 KiB，单次读取默认 6000 字符，搜索结果默认 20 条。
 
@@ -112,6 +127,14 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 | POR_WORKSPACE_DIR | .workspace。所有 API 进程需共享同一目录 |
 | POR_FILE_MAX_BYTES · POR_FILE_READ_CHARS | 262144 · 6000 |
 | POR_FILE_SEARCH_RESULTS · POR_FILE_LIST_LIMIT | 20 · 200 |
+| POR_ENABLE_RAG | true。关闭后不注册个人资料工具，文档仍可上传但不会解析索引 |
+| POR_RAG_EMBEDDING_PATH · POR_RAG_EMBEDDING_MODEL | .tmp/rag_models/bge-m3 · BAAI/bge-m3 |
+| POR_RAG_MILVUS_URI · POR_RAG_COLLECTION | http://127.0.0.1:19530 · grow_knowledge_v1 |
+| POR_RAG_TOP_K · POR_RAG_CANDIDATE_K · POR_RAG_RRF_K | 5 · 20 · 60。返回数量与召回候选独立配置 |
+| POR_RAG_RERANKER_ENABLED · POR_RAG_RERANKER_PATH | false · .tmp/rag_models/bge-reranker-v2-m3 |
+| POR_RAG_CHUNK_MAX_TOKENS · POR_RAG_EMBEDDING_MAX_LENGTH | 480 · 512 |
+| POR_RAG_DEVICE · POR_RAG_EMBEDDING_BATCH_SIZE | cpu · 8 |
+| POR_WIKI_AUTO_SAVE | true。用户级 `settings.json` 可覆盖，API 为 `/wiki/settings` |
 | POR_RECENT_TURNS · POR_SUMMARY_THRESHOLD_CHARS | 4 · 12000 |
 | POR_MAX_MODEL_CALLS · POR_MAX_TOOL_CALLS · POR_MAX_SEARCH_CALLS | 32 · 16 · 8 |
 | POR_TOKEN_LIMIT | 默认不设已结算 Token 阈值 |
@@ -121,59 +144,96 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 
 Memory 更新调用失败会写入 Run 的 `usage.memory.update.error` 和服务日志，正常回答不受影响。删除对话或删除记忆文件不会删除历史 Session 中已经保存的旧消息；当前只保证后续长期记忆不再提供被删除的信息。进程硬退出可能留下 running 记录或旧锁文件，锁文件超过两分钟后可被新写入清理。没有自动恢复。
 
-## 知识资产管理
+## 个人知识资产与 RAG
 
-初始资料来自 V1 的固定提交，包含 162 份业务原文、逐文档元数据，以及冻结的 30 道开发题和 120 道测试题。评测集和数据集说明随 Git 保存。原始说明中的项目内链接以 V1 为准，许可文本随资料保存在 `data/LICENSE`。[V1 数据快照](https://github.com/kkaaakk/public_opinion_research/tree/ad398c9ad67064de1f6b4a6f33b640f5acf1313a/data) · [数据集说明](data/README.md) · [原项目许可](data/LICENSE)
+个人资料按认证用户隔离。原始字节保存在 `users/<user_id>/documents/`，数据库记录归属、处理状态和派生 Chunk；Milvus 只是可重建的检索索引。
 
 | `por_app.knowledge_documents` | 字段 |
 | --- | --- |
-| 文档标识 | `document_id` 主键，`sha256` 内容唯一约束 |
-| 可筛选字段 | `title`、`category`、`organization`、`data_origin` |
-| 原文 | `file_name`、`file_type`、`file_size`（字节）、`storage_path`（相对路径） |
-| 来源与扩展信息 | `source_url`、`metadata`（JSONB，初始资料保存原始清单整行）、`is_seed` |
+| 归属与标识 | `document_id` 主键、`user_id`（旧冻结资料为 `NULL`） |
+| 展示字段 | `title`、`category`、`organization`、`data_origin`（个人上传默认 `personal`/`synthetic`） |
+| 原文 | `file_name`、`file_type`、`file_size`、`storage_path`（用户 documents/ 下的相对路径） |
+| 内容指纹 | `sha256`。同一用户内唯一；不同用户可上传相同内容但互相不可见 |
+| 处理状态 | `processing_status`（pending/processing/ready/failed）、`processing_error`、`chunk_count`、`indexed_at` |
+| 解析与来源 | `parsed_text`、`metadata`（JSONB）、`source_url`、`is_seed` |
 | 时间 | `created_at`、`updated_at`（带时区） |
 
-### 导入初始资料
+`por_app.knowledge_chunks` 保存 Chunk 文本、文档内顺序、真实 locator（页码/区域/章节/字符区间）和 token 数。PostgreSQL 是文档状态与 Chunk 的权威来源；删除或处理失败的文档即使 Milvus 有残留向量，也不会被检索或回查返回。清理脚本见 `scripts/cleanup_rag_index.py`。
 
-导入脚本和 API 共用 `POR_DATABASE_URL` 以及本地原文目录。`POR_KNOWLEDGE_STORAGE_DIR` 默认是当前工作目录下的 `.knowledge-storage`，已加入 Git 忽略规则。请为同一个知识库的所有 API 进程和导入命令配置相同的持久目录。单个文件的大小上限由 `POR_KNOWLEDGE_MAX_BYTES` 设置，默认 20 MiB。首次访问知识库时创建表，初始资料通过以下命令导入。
+### 文档入库
 
-```powershell
-$env:POR_KNOWLEDGE_STORAGE_DIR = '.knowledge-storage'
-uv run --locked python scripts/import_knowledge.py
+上传后同步执行：
+
+```text
+上传 → 知识资产（SHA-256 去重、原文落盘）
+     → Docling / RapidOCR → HybridChunker → BGE-M3
+     → Milvus Dense + BM25 索引
+     → PostgreSQL 状态 ready（任一步失败标记 failed 并记录原因）
 ```
 
-脚本从 `data/metadata/documents.jsonl` 定位原文并核对 SHA-256，保留 V1 文档 ID 和完整来源字段。重复执行会报告 `total`、`imported`、`duplicates`、`failed`。旧 ID 对应其他内容，或同一哈希已占用其他 ID 时，脚本逐行报告冲突并以非零状态退出。先导入初始资料，再上传这批资料的其他副本，可以保留原始 ID。
-
-入库事务先预留文档 ID 和哈希，原文写入成功后提交。数据库明确拒绝提交时清理本次文件。连接中断导致提交结果未知时，优先保全原文，供操作员按记录与相对路径核对。
-
-### 知识库 API
-
-上传接受 PDF、Markdown（`.md` 或 `.markdown`）、JSON、TXT 和 PNG，文本格式采用 UTF-8。`multipart/form-data` 必填 `file`、`title`、`category`、`organization` 和 `data_origin`。`source_url` 接受 HTTP(S) 地址，`metadata` 接受 JSON 对象字符串。分类和来源类型为小写标识，例如 `product_docs`、`public` 或 `synthetic`。
+支持 PDF、DOCX、PPTX、Markdown、TXT、JSON、PNG/JPEG。纯文本使用确定性解析；PDF/图片/Office/Markdown 使用 Docling，PDF 与图片启用 RapidOCR 和表格结构。文件格式若在当前环境无法解析，会以 `failed` 状态和真实错误返回，不会伪装成已索引。
 
 | 方法与路径 | 响应 |
 | --- | --- |
-| `POST /knowledge/documents` | 新入库返回 `201`。相同内容返回 `200`、已有 `document_id` 和 `duplicate: true`。两种响应均包含 `document`。 |
-| `GET /knowledge/documents` | 返回 `items`、`total`、`page` 和 `page_size`。`title`、`organization` 支持忽略大小写的子串筛选，`category`、`data_origin` 精确筛选。 |
-| `GET /knowledge/documents/{id}` | 返回单条文档元数据。 |
-| `GET /knowledge/documents/{id}/file` | 以附件形式返回原始字节。 |
-| `DELETE /knowledge/documents/{id}` | 删除 API 上传的记录和文件后返回 `204`，初始资料受冻结评测保护并返回 `409`。 |
+| `POST /knowledge/documents` | 新资料返回 `201`，响应包含处理后的 `document`。同一用户相同内容返回 `200`、已有 `document_id` 和 `duplicate: true`。可选项 `title`、`source_url`、`metadata`。 |
+| `GET /knowledge/documents` | 只返回当前用户的资料，支持 `title`/`organization` 子串与 `category`/`data_origin` 筛选、分页。 |
+| `GET /knowledge/documents/{id}` | 当前用户的文档元数据与处理状态。 |
+| `GET /knowledge/documents/{id}/status` | 状态、失败原因、Chunk 数与索引时间。 |
+| `GET /knowledge/documents/{id}/file` | 以附件返回原始字节。 |
+| `POST /knowledge/documents/{id}/reprocess` | 重新解析、分块、向量化与索引；处理中返回 `409`。 |
+| `DELETE /knowledge/documents/{id}` | 删除数据库记录、原文和可见向量后返回 `204`。 |
 
-初始资料整体保留，以保护评测中的证据定位和排除文档关系。
+所有路径都验证文档归属；其他用户的资料统一返回 `404`。上传、删除和重处理只能由资产服务执行，业务 Agent 不能通过文件工具访问 `documents/`。
 
 ```powershell
 $api = 'http://127.0.0.1:8000'
-$headers = @{ Authorization = "Bearer $env:POR_API_TOKEN" }
-$example = Join-Path $env:TEMP 'por-knowledge-example.txt'
-Set-Content -LiteralPath $example -Encoding utf8 -Value '知识资产上传示例'
-$uploaded = curl.exe -fsS -H "Authorization: Bearer $env:POR_API_TOKEN" `
-  -F "file=@$example" -F 'title=上传示例' -F 'category=faq' `
-  -F 'organization=演练企业' -F 'data_origin=synthetic' "$api/knowledge/documents" | ConvertFrom-Json
+$headers = @{ Authorization = 'Bearer local-development-token' }
+$example = Join-Path $env:TEMP 'grow-resume.txt'
+Set-Content -LiteralPath $example -Encoding utf8 -Value '合成简历：数据分析实习，熟悉 SQL。'
+$uploaded = curl.exe -fsS -H "Authorization: Bearer local-development-token" `
+  -F "file=@$example" -F 'title=合成简历' "$api/knowledge/documents" | ConvertFrom-Json
 $documentUrl = "$api/knowledge/documents/$($uploaded.document_id)"
-Invoke-RestMethod -Headers $headers -Uri "$api/knowledge/documents?category=faq&page=1&page_size=10"
-Invoke-RestMethod -Headers $headers -Uri $documentUrl
-Invoke-WebRequest -Headers $headers -Uri "$documentUrl/file" -OutFile "$example.download"
+Invoke-RestMethod -Headers $headers -Uri "$documentUrl/status"
+Invoke-RestMethod -Headers $headers -Uri "$documentUrl"
+Invoke-RestMethod -Method Post -Headers $headers -Uri "$documentUrl/reprocess"
 Invoke-RestMethod -Method Delete -Headers $headers -Uri $documentUrl
 ```
+
+旧 V1 的 162 份舆情资料仍可通过 `scripts/import_knowledge.py` 导入为 `is_seed=true` 的冻结资产，用于历史实验复现；它们不出现在个人 API 中，也不能被删除。个人资料测试集含 2 个合成用户、18 份资料与 17 道问题，见 [data/growagent/README.md](data/growagent/README.md)。
+
+## 个人成长 Wiki
+
+Wiki 页面位于 `users/<user_id>/wiki/`，使用 YAML Front Matter 与 Markdown 正文。业务 Agent 在正常任务中自主判断是否形成可长期复用的成果：
+
+| 用户行为 | Wiki 操作 |
+| --- | --- |
+| 普通概念问答、临时闲聊 | 不沉淀 |
+| 系统性学习总结、模拟面试复盘、职业能力分析 | 创建或更新 |
+| 确定项目技术方案 | 自动沉淀 |
+| 更正已有技术决策 | 搜索并更新原页面 |
+| 用户明确要求保存 / 不要保存 | 按用户要求执行 |
+
+未确认方案必须标记为“候选方案”或“待验证事项”，不能把助手建议写成用户已确认的决策。页面中的百分比、延迟、QPS、P99 等指标必须来自本轮用户消息或已授权证据；工具会拒绝没有依据的指标，避免把模型编造的项目数字写入 Wiki。页面 Front Matter 至少包含 `title`、`summary`、`tags`；`created_at`、`updated_at` 与 `sources` 由程序根据真实运行数据补充，模型提供的来源不会被直接信任。`wiki/index.md` 由程序统一维护，页面创建、修改、删除后自动刷新；索引缺失或损坏时可扫描页面重新生成，Agent 只能读不能写。
+
+`wiki_auto_save` 默认开启，用户可通过 API 关闭；关闭后业务 Agent 的写工具会拒绝自动写入，但用户明确要求保存时仍可写入。
+
+| 方法与路径 | 响应 |
+| --- | --- |
+| `GET /wiki/pages` | 页面列表、标题、摘要、标签、更新时间与元数据是否有效 |
+| `GET /wiki/pages/{path}` | 页面内容、SHA-256 `version` 与解析后的元数据 |
+| `PUT /wiki/pages/{path}` | 创建或更新；更新必须带 `expected_version`，冲突返回 `409` |
+| `DELETE /wiki/pages/{path}?version=...` | 带版本删除页面并刷新索引 |
+| `GET /wiki/index` | 读取程序生成的索引 |
+| `GET/PUT /wiki/settings` | 读取或修改 `auto_save` |
+
+```powershell
+$headers = @{ Authorization = 'Bearer local-development-token' }
+Invoke-RestMethod -Headers $headers -Method Put -Uri "$api/wiki/settings" `
+  -ContentType 'application/json' -Body '{"auto_save": false}'
+Invoke-RestMethod -Headers $headers -Uri "$api/wiki/pages"
+```
+
+Wiki 写权限按 Agent 类型隔离：Router 无读写；直接路由的 Learning/Career、Manager 与 Handoff 最终回答 Agent 可读写；Manager 委派的专业子 Agent 只读，工具层会移除并拒绝 `write_file`/`edit_file`，由最终回答 Agent 统一沉淀。
 
 ## Memory 实验与评测
 
@@ -194,7 +254,9 @@ uv sync --group memory
 - 基线：解析、切分、索引、检索与评测脚本，结果见 [RESULTS.md](experiments/rag/RESULTS.md)。
 - 成熟组件集成：解析、切分、嵌入、Milvus 与报告组件，结果见 [RESULTS_COMPONENTS.md](experiments/rag/RESULTS_COMPONENTS.md)，说明见 [COMPONENTS.md](experiments/rag/COMPONENTS.md)。
 
-实验使用独立依赖（`experiments/rag/requirements*.txt`）与独立虚拟环境，不影响 `por` 服务的运行依赖。
+历史实验仍使用独立依赖（`experiments/rag/requirements*.txt`）与原冻结结果；生产 RAG 通过 `rag` 依赖组复用同一批组件版本，避免复制算法。`experiments/rag` 的脚本与结果不随生产服务启动。
+
+`experiments/growagent_rag` 保存 Phase 03 个人资料评测的逐题结果、manifest、检索延迟与失败案例，供 Phase 04 直接复用；数据集与生成方式见 [data/growagent/README.md](data/growagent/README.md)。
 
 ## 测试
 
@@ -204,9 +266,31 @@ uv run --locked ruff check src scripts tests experiments
 uv run --locked pytest -q
 ```
 
-测试账号需要创建临时数据库的权限。核心测试使用真实 PostgreSQL、SDK 和 ASGI，替身仅用于外部服务。两个 RAG 实验模块按原约定使用独立环境。
+测试账号需要创建临时数据库的权限。核心测试使用真实 PostgreSQL、SDK 和 ASGI，替身仅用于外部服务。RAG 单元测试使用 fake 服务；真实解析/向量/检索测试设置 `POR_TEST_RAG=1` 并安装 `rag` 依赖组后运行。
 
-真实冒烟使用独立开发库，生成随机测试身份，保留合成会话与记忆供核查，会产生服务费用。以下命令会验证两类直接路由、同一会话换意图、滚动摘要、双专业委派、跨会话 Memory、权限、五个文件工具和 Wiki 闭环。启用 Tavily 时还会调用真实网页搜索与原文回查。模型工具选择和服务响应存在波动。请把 `POR_WORKSPACE_DIR` 指向独立临时目录，避免复用开发记忆。
+```powershell
+uv sync --locked --group rag
+$env:POR_TEST_RAG = '1'
+uv run --group rag pytest -q tests/test_rag_pipeline.py
+```
+
+个人资料检索评测会真实入库 `data/growagent`、调用 BGE-M3 与 Milvus，并输出 Hit@K、Recall@K、MRR、证据召回、页码命中、隔离与延迟：
+
+```powershell
+$env:POR_DATABASE_URL = 'postgresql+psycopg://por:por-local-dev@127.0.0.1:55493/grow_phase03_eval'
+uv run --group rag python scripts/evaluate_personal_rag.py --output .tmp/phase03/eval
+```
+
+Phase 03 真实模型验收覆盖学习资料问答、职业资料分析、Manager 双专业委派、跨会话 Wiki 复用与更正、关闭自动沉淀、显式保存、隔离和页面删除：
+
+```powershell
+$env:POR_DATABASE_URL = 'postgresql+psycopg://por:por-local-dev@127.0.0.1:55493/grow_phase03_accept'
+uv run --group rag python scripts/smoke_phase03.py
+```
+
+结果写入 `.tmp/phase03/smoke/`，包含 Run ID、工具事件、Token、耗时和 Wiki 变更；验收摘要见 [docs/PHASE_03_DATA_PLATFORM.md](docs/PHASE_03_DATA_PLATFORM.md)。
+
+旧 Phase 02 冒烟脚本仍可用，用于 Memory 与文件工具回归：
 
 ```powershell
 uv run --locked python scripts/smoke_growth.py

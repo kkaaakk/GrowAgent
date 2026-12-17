@@ -3,7 +3,7 @@
 import os
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 Provider = Literal["deepseek", "volcengine", "dashscope"]
 _DEFAULT_MODELS = {
@@ -43,6 +43,31 @@ class Settings(BaseModel):
     evidence_preview_chars: int = Field(default=360, ge=64, le=1600)
     tavily_enabled: bool = False
     request_timeout_seconds: PositiveInt = 90
+    rag_enabled: bool = True
+    rag_docling_artifacts: str = ""
+    rag_embedding_model: str = "BAAI/bge-m3"
+    rag_embedding_path: str = ".tmp/rag_models/bge-m3"
+    rag_embedding_device: str = "cpu"
+    rag_embedding_batch_size: PositiveInt = 8
+    rag_embedding_max_length: int = Field(default=512, ge=64, le=8192)
+    rag_chunk_max_tokens: int = Field(default=480, ge=64, le=8192)
+    rag_milvus_uri: str = "http://127.0.0.1:19530"
+    rag_milvus_token: str = ""
+    rag_collection: str = "grow_knowledge_v1"
+    rag_analyzer: str = "chinese"
+    rag_candidate_k: int = Field(default=20, ge=1, le=200)
+    rag_top_k: int = Field(default=5, ge=1, le=20)
+    rag_rrf_k: int = Field(default=60, ge=1, le=1000)
+    rag_reranker_enabled: bool = False
+    rag_reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    rag_reranker_path: str = ".tmp/rag_models/bge-reranker-v2-m3"
+    wiki_auto_save: bool = True
+
+    @model_validator(mode="after")
+    def validate_rag_limits(self) -> "Settings":
+        if self.rag_top_k > self.rag_candidate_k:
+            raise ValueError("POR_RAG_TOP_K must not exceed POR_RAG_CANDIDATE_K.")
+        return self
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -81,6 +106,31 @@ class Settings(BaseModel):
             l1_enabled=flag_env("POR_L1_ENABLED", True),
             evidence_preview_chars=evidence_preview,
             tavily_enabled=flag_env("POR_ENABLE_TAVILY", False),
+            rag_enabled=flag_env("POR_ENABLE_RAG", True),
+            rag_docling_artifacts=os.getenv("POR_RAG_DOCLING_ARTIFACTS", "").strip(),
+            rag_embedding_model=os.getenv("POR_RAG_EMBEDDING_MODEL", "").strip()
+            or "BAAI/bge-m3",
+            rag_embedding_path=os.getenv("POR_RAG_EMBEDDING_PATH", "").strip()
+            or ".tmp/rag_models/bge-m3",
+            rag_embedding_device=os.getenv("POR_RAG_DEVICE", "").strip() or "cpu",
+            rag_embedding_batch_size=positive_env("POR_RAG_EMBEDDING_BATCH_SIZE", 8),
+            rag_embedding_max_length=positive_env("POR_RAG_EMBEDDING_MAX_LENGTH", 512),
+            rag_chunk_max_tokens=positive_env("POR_RAG_CHUNK_MAX_TOKENS", 480),
+            rag_milvus_uri=os.getenv("POR_RAG_MILVUS_URI", "").strip()
+            or "http://127.0.0.1:19530",
+            rag_milvus_token=os.getenv("POR_RAG_MILVUS_TOKEN", "").strip(),
+            rag_collection=os.getenv("POR_RAG_COLLECTION", "").strip()
+            or "grow_knowledge_v1",
+            rag_analyzer=os.getenv("POR_RAG_ANALYZER", "").strip() or "chinese",
+            rag_candidate_k=positive_env("POR_RAG_CANDIDATE_K", 20),
+            rag_top_k=positive_env("POR_RAG_TOP_K", 5),
+            rag_rrf_k=positive_env("POR_RAG_RRF_K", 60),
+            rag_reranker_enabled=flag_env("POR_RAG_RERANKER_ENABLED", False),
+            rag_reranker_model=os.getenv("POR_RAG_RERANKER_MODEL", "").strip()
+            or "BAAI/bge-reranker-v2-m3",
+            rag_reranker_path=os.getenv("POR_RAG_RERANKER_PATH", "").strip()
+            or ".tmp/rag_models/bge-reranker-v2-m3",
+            wiki_auto_save=flag_env("POR_WIKI_AUTO_SAVE", True),
         )
 
 

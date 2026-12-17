@@ -230,8 +230,8 @@ def test_sdk_handoff_and_parallel_delegation(service):
     assert events[-1][0] == "done"
     result = events[-1][1]
     assert result["usage"]["tool_calls"] == 2 and result["usage"]["total_tokens"] == 72
-    assert names(p.requests[2]) == {"ask_learning", "ask_career"}
-    assert all(not names(req) for req in p.requests[3:])
+    assert {"ask_learning", "ask_career"} <= names(p.requests[2])
+    assert all("transfer_to_manager" not in names(req) for req in p.requests[3:])
     assert len(c.get(f"/sessions/{sid}/history").json()) == 2
 
     async def raw():
@@ -325,27 +325,38 @@ def test_failure_disconnect_and_scoped_evidence(service):
 
 
 def test_memories_are_model_input_only(service, monkeypatch):
-    from unittest.mock import AsyncMock
-
     c, sid, p = service
+
+    class Memory:
+        def __init__(self):
+            self.loaded = 0
+            self.updates = []
+
+        async def load(self, _run, _message=None):
+            self.loaded += 1
+            return {
+                "profile": "# 用户画像\n喜欢几何",
+                "progress": "# 进展\n学过三角形",
+                "chars": 24,
+            }
+
+        async def update(self, _run, message, answer, _history, _stats):
+            self.updates.append((message, answer))
+            raise RuntimeError()
+
+    memory = Memory()
     monkeypatch.setenv("POR_ENABLE_MEMORY", "true")
-    memory = AsyncMock()
-    memory.search.return_value = {
-        "results": [{"id": "id", "memory": "likes geometry", "user_id": "alice"}]
-    }
-    memory.add.side_effect = RuntimeError()
-    monkeypatch.setattr(app.state.memory, "get", AsyncMock(return_value=memory))
+    monkeypatch.setattr(app.state, "memory", memory)
     p.responses = ['{"route":"learning"}', "two triangles"]
     result = c.post("/chat", json=body(sid, "example")).json()
     assert result["answer"] == "two triangles"
-    assert result["usage"]["memory"]["write"] == {"error": "RuntimeError"}
-    assert "likes geometry" not in str(p.requests[0])
-    assert "likes geometry" in str(p.requests[1])
-    assert "likes geometry" not in c.get(f"/sessions/{sid}/history").text
-    memory.add.assert_awaited_once_with(
-        [
-            dict(role="user", content="example"),
-            dict(role="assistant", content="two triangles"),
-        ],
-        user_id="alice",
+    assert result["status"] == "completed"
+    assert result["usage"]["memory"]["read"] == {"chars": 24}
+    assert result["usage"]["memory"]["update"] == {"error": "RuntimeError"}
+    assert memory.loaded == 1 and memory.updates == [("example", "two triangles")]
+    assert "喜欢几何" not in str(p.requests[0])
+    assert "喜欢几何" in str(p.requests[1])
+    assert {"list_files", "search_files", "read_file", "write_file", "edit_file"} <= (
+        names(p.requests[1])
     )
+    assert "喜欢几何" not in c.get(f"/sessions/{sid}/history").text

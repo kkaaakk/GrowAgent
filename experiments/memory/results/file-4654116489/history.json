@@ -1,0 +1,182 @@
+{
+ "A0": {
+  "group": "A0",
+  "updates": 100,
+  "update_llm": {
+   "n": 100,
+   "inp": 834075,
+   "out": 4870,
+   "total": 838945,
+   "cached": 759808,
+   "hit_calls": 96,
+   "rate": 0.91096,
+   "full": 0.677,
+   "actual": 0.1907229
+  },
+  "answer": {
+   "n": 25,
+   "inp": 4869,
+   "out": 964,
+   "total": 5833,
+   "cached": 0,
+   "hit_calls": 0,
+   "rate": 0.0,
+   "full": 0.0058232,
+   "actual": 0.0058232
+  },
+  "read_tokens_each": 102.76,
+  "read_tokens_total": 2569,
+  "cumulative_tokens": 844778,
+  "yuan": 0.1965461
+ },
+ "A1": {
+  "group": "A1",
+  "updates": 100,
+  "update_llm": {
+   "n": 100,
+   "inp": 850517,
+   "out": 8006,
+   "total": 858523,
+   "cached": 769664,
+   "hit_calls": 97,
+   "rate": 0.90494,
+   "full": 0.6964256,
+   "actual": 0.2038406
+  },
+  "answer": {
+   "n": 25,
+   "inp": 5162,
+   "out": 1017,
+   "total": 6179,
+   "cached": 0,
+   "hit_calls": 0,
+   "rate": 0.0,
+   "full": 0.0061636,
+   "actual": 0.0061636
+  },
+  "read_tokens_each": 114.48,
+  "read_tokens_total": 2862,
+  "cumulative_tokens": 864702,
+  "yuan": 0.2100042
+ },
+ "B": {
+  "group": "B",
+  "updates": 100,
+  "update_llm": {
+   "n": 100,
+   "inp": 857818,
+   "out": 14452,
+   "total": 872270,
+   "cached": 642816,
+   "hit_calls": 81,
+   "rate": 0.74936,
+   "full": 0.1503507,
+   "actual": 0.0732128
+  },
+  "answer": {
+   "n": 25,
+   "inp": 6348,
+   "out": 992,
+   "total": 7340,
+   "cached": 0,
+   "hit_calls": 0,
+   "rate": 0.0,
+   "full": 0.0070624,
+   "actual": 0.0070624
+  },
+  "read_tokens_each": 160.92,
+  "read_tokens_total": 4023,
+  "cumulative_tokens": 879610,
+  "yuan": 0.0802752
+ },
+ "C": {
+  "group": "C",
+  "updates": 40,
+  "update_llm": {
+   "n": 40,
+   "inp": 342750,
+   "out": 9109,
+   "total": 351859,
+   "cached": 206336,
+   "hit_calls": 26,
+   "rate": 0.602,
+   "full": 0.065076,
+   "actual": 0.0403157
+  },
+  "answer": {
+   "n": 25,
+   "inp": 5961,
+   "out": 987,
+   "total": 6948,
+   "cached": 0,
+   "hit_calls": 0,
+   "rate": 0.0,
+   "full": 0.0067428,
+   "actual": 0.0067428
+  },
+  "read_tokens_each": 145.56,
+  "read_tokens_total": 3639,
+  "cumulative_tokens": 358807,
+  "yuan": 0.0470585
+ },
+ "D": {
+  "group": "D",
+  "updates": 20,
+  "update_llm": {
+   "n": 20,
+   "inp": 171116,
+   "out": 7141,
+   "total": 178257,
+   "cached": 47616,
+   "hit_calls": 6,
+   "rate": 0.27827,
+   "full": 0.0363789,
+   "actual": 0.030665
+  },
+  "answer": {
+   "n": 25,
+   "inp": 5694,
+   "out": 1084,
+   "total": 6778,
+   "cached": 0,
+   "hit_calls": 0,
+   "rate": 0.0,
+   "full": 0.0067232,
+   "actual": 0.0067232
+  },
+  "read_tokens_each": 134.92,
+  "read_tokens_total": 3373,
+  "cumulative_tokens": 185035,
+  "yuan": 0.0373882
+ },
+ "E": {
+  "group": "E",
+  "updates": 0,
+  "update_llm": {
+   "n": 0,
+   "inp": 0,
+   "out": 0,
+   "total": 0,
+   "cached": 0,
+   "hit_calls": 0,
+   "rate": null,
+   "full": 0.0,
+   "actual": 0.0
+  },
+  "answer": {
+   "n": 25,
+   "inp": 3809,
+   "out": 960,
+   "total": 4769,
+   "cached": 0,
+   "hit_calls": 0,
+   "rate": 0.0,
+   "full": 0.0049672,
+   "actual": 0.0049672
+  },
+  "read_tokens_each": 60.36,
+  "read_tokens_total": 1509,
+  "cumulative_tokens": 4769,
+  "yuan": 0.0049672
+ }
+}

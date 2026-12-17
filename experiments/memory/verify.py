@@ -72,7 +72,7 @@ def check(folder, audit):
 
 if __name__ == "__main__":
     assert hashlib.sha256(CASES.read_text(encoding="utf8").encode()).hexdigest() == SHA
-    assert BASE in Path("src/por/memory.py").read_text(encoding="utf8")
+    assert BASE in Path("experiments/memory/lab.py").read_text(encoding="utf8")
     audit = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / "audit.jsonl"
     report(audit)
     if len(sys.argv) > 1:

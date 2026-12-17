@@ -69,3 +69,23 @@ def test_cancelled_call_keeps_unknown_usage():
         assert usage["total_tokens"] is None and usage["unknown_model_usage"] == 1
 
     asyncio.run(check())
+
+
+def test_auxiliary_after_settlement_is_metered():
+    async def check():
+        b = Budget(Settings(provider="dashscope", model="test", max_model_calls=1))
+        async with b.call("learning") as usage:
+            usage.update(total_tokens=5, input_tokens=4, output_tokens=1)
+        first = await b.finish()
+        with pytest.raises(BudgetExceeded):
+            async with b.call("manager"):
+                pytest.fail()
+        async with b.auxiliary("memory") as usage:
+            usage.update(total_tokens=7, input_tokens=6, output_tokens=1)
+        second = await b.finish()
+        assert second["total_tokens"] == 12
+        assert second["model_calls"] == first["model_calls"] == 1
+        assert second["receipts"][-1]["component"] == "memory"
+        assert second["receipts"][-1]["status"] == "returned"
+
+    asyncio.run(check())

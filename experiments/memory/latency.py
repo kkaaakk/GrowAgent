@@ -66,14 +66,17 @@ class Writer:
             self.path, self.native, uid, "search", text, group=self.group, rid=rid
         )
 
-    async def exchange(self, run, message, stats, answer=None):
+    async def load(self, run, message=None):
         rid, uid = run.run_id, run.user_id
-        if answer is None:
-            refs = await self.search(uid, message, rid)
-            self.rows[rid] = dict(
-                rid=rid, refs=[i for i, _ in refs], recalled=time.perf_counter()
-            )
-            return [t for _, t in refs]
+        refs = await self.search(uid, message, rid)
+        self.rows[rid] = dict(
+            rid=rid, refs=[i for i, _ in refs], recalled=time.perf_counter()
+        )
+        text = "\n".join(t for _, t in refs)
+        return dict(profile=text, progress="", chars=len(text))
+
+    async def update(self, run, message, answer, history, stats):
+        rid, uid = run.run_id, run.user_id
         row = self.rows[rid]
         row["committed_by"] = time.perf_counter()  # called after Turn.save("completed")
         job = (row, uid, messages([(message, answer, None)], self.group))

@@ -2,6 +2,8 @@
 
 GrowAgent 为大学生和职场新人提供学习辅导与职业建议。一个会话可以从知识讲解和练习切换到岗位研究、求职指导和模拟面试。服务保留 Python 包名 `por`。原有知识资产 API 与冻结 RAG 实验独立保留，业务 Agent 没有接入这些语料。
 
+Phase 02 的实现与验收记录见 [docs/PHASE_02_MEMORY.md](docs/PHASE_02_MEMORY.md)，文件式 Memory 对照实验见 [experiments/memory/RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)。
+
 ## 启动
 
 准备 Python 3.11+、uv 与 PostgreSQL。以下命令用 Docker 启动独立开发库，仅绑定本机。容器配置用于临时开发，停止容器后数据随容器清理。需要保留数据时请另配持久卷。
@@ -43,8 +45,6 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 | DELETE /sessions/{session_id} | 清理会话、SDK 原文、Run 与原文引用，保留跨会话记忆 |
 | POST /chat | 必填 session_id、request_id、message。可选 stream，默认 false。拒绝额外字段 |
 | GET /runs/{run_id} | 查询执行状态、路由、最终 Agent、耗时与用量 |
-| GET /memories | 列出最多 100 条用户记忆。可传 q 做语义查询 |
-| PATCH /memories/{id} · DELETE /memories/{id} | 修改或删除自己的记忆。修改体为 `{"text":"偏好用案例学习"}` |
 
 普通响应含 `run_id`、`session_id`、`status`、`route`、`agent`、`answer`、`usage`、`elapsed_ms`。同一会话忙或重复提交返回 409，已记录的重复请求附原 Run ID，失败后主动发起新请求需新 ID。其他用户的资源返回 404。
 
@@ -54,10 +54,10 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 
 1. [API](src/por/api.py) 解析身份。[会话存储](src/por/sessions.py) 用独占 PostgreSQL 连接和非阻塞 advisory lock 拒绝同一会话的并发写入。连接使用 NullPool，关闭时释放会话锁。请求唯一键先提交。SDK 的增量写入、摘要边界与 Run 成功状态共用外层事务，异常或取消时回滚对话，另存失败状态和回执。
 2. [Router](src/por/agents.py) 用独立、无工具、无 Session 的结构化调用分类，只发送当前消息、上轮用户与最终答复各最多 800 字及上次路由。单一意图直接从 Learning 或 Career 启动，其他情况及分类失败从 Manager 启动。一次 Run 至多一次原生 Handoff。复合任务由 Manager 调用两个原生 `Agent.as_tool()`，可同轮并行。每个专业最多委派一次，子任务无 Handoff 和独立会话。父会话保存正常的工具调用与返回配对。
-3. [长期记忆](src/por/memory.py) 在分类后调用 `AsyncMemory.search(filters={"user_id": ...})`。对话成功提交后，仅将本轮用户消息和最终答复交给 `add(user_id=...)`。通常等待写入完成才返回。超时或断开后仍在运行的 Mem0 任务由应用登记并在关闭时收尾。调用失败写入日志与用量信息。记忆按 ID 变更先用 `get` 校验归属。
+3. [长期记忆](src/por/memory.py) 为每个用户维护 `memory/profile.md` 与 `memory/progress.md`。分类完成后读取一次快照，作为低优先级参考消息注入业务 Agent 的模型输入；Router 不加载长期记忆。回答成功提交后，由系统调用一次 qwen-flash 合并、纠正或删除记忆，业务 Agent 不能写 Memory。更新失败只记录原因，不丢弃已提交回复。Handoff 与 `Agent.as_tool()` 共享同一份 Run 快照，避免重复注入。
 4. [上下文压缩](src/por/agents.py) 参考 [OpenAI Session Cookbook](https://developers.openai.com/cookbook/examples/agents_sdk/session_memory)。在 Run 边界对未压缩原文的 JSON 字符数判阈值，从用户消息处分割完整轮次，只把旧摘要与新增的早期轮次交给摘要模型。空结果、截断或异常均保留原边界。同步 `session_input_callback(history, new)` 只裁剪，`call_model_input_filter(data)` 将摘要和记忆作为独立、低优先级的参考消息插入模型输入。数据库保留完整 SDK 原文。
-5. [运行入口](src/por/chat.py) 使用 [OpenAI Agents SDK](https://developers.openai.com/api/docs/guides/agents/sdk) 的 Runner.run 与 Runner.run_streamed。[Hooks](src/por/harness.py) 记录交接与工具事件。Tavily 和 [MCP](src/por/plugins.py) 的完整输出写入 PostgreSQL。L1 默认返回预览，read_evidence 按字符分页，仅允许读取同一身份、会话和当前 Run 取得的引用。交接时重置已展示页，委派时独立跟踪。跨轮引用不可用，需要重新检索。
-6. [预算](src/por/budget.py) 在同一执行进程内由全 Run 共享。asyncio.Lock 保护准入和结算。Router、业务、子任务、摘要均计模型次数。委派和实际原文读取计工具次数，Tavily 与 MCP 同时计工具和搜索。Handoff 是控制权转移。[模型](src/por/models.py) 分别从普通响应原始用量和流式终止事件读取 Token。阈值只约束结算后的新准入，在途调用可能越过阈值。回执在 Run 结束时整体持久化。无返回的用量标为未知，部分已知时汇总仅代表已知部分。
+5. [运行入口](src/por/chat.py) 使用 [OpenAI Agents SDK](https://developers.openai.com/api/docs/guides/agents/sdk) 的 Runner.run 与 Runner.run_streamed。[Hooks](src/por/harness.py) 记录交接与工具事件。Tavily、[MCP](src/por/plugins.py) 的完整输出写入 PostgreSQL。L1 默认返回预览，read_evidence 按字符分页，仅允许读取同一身份、会话和当前 Run 取得的引用。交接时重置已展示页，委派时独立跟踪。跨轮引用不可用，需要重新检索。文件工具自身限制单次输出大小，直接返回分页结果，不进入 L1 原文表。
+6. [预算](src/por/budget.py) 在同一执行进程内由全 Run 共享。asyncio.Lock 保护准入和结算。Router、业务、子任务、摘要均计模型次数。委派和实际原文读取计工具次数，Tavily、MCP 与文件工具同时计工具次数，搜索另计搜索次数。Handoff 是控制权转移。[模型](src/por/models.py) 分别从普通响应原始用量和流式终止事件读取 Token。阈值只约束结算后的新准入，在途调用可能越过阈值。回执在 Run 结束时整体持久化。无返回的用量标为未知，部分已知时汇总仅代表已知部分。提交后的 Memory 更新使用 `Budget.auxiliary` 单列模型回执，计入 Token 与耗时，但不增加业务模型调用计数。
 
 ### 数据库初始化
 
@@ -69,10 +69,35 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 | por_app.growth_runs | 唯一请求键、执行状态、路由、耗时与 JSONB 调用回执 |
 | por_app.growth_evidence | 本轮工具原文，随 Run 级联删除 |
 | public.grow_sdk_sessions · public.grow_sdk_messages | SDK SQLAlchemySession 管理的原始会话 |
-| public.grow_memories | Mem0 [pgvector 存储](https://docs.mem0.ai/components/vectordbs/dbs/pgvector)，首次使用时初始化。组件可按需创建关联表 |
 | por_app.knowledge_documents | 原有知识文档，独立管理 |
 
-服务复用同一个 PostgreSQL。SDK 用 asyncpg，知识资产、工具原文和 Mem0 用 psycopg。pgvector 是数据库扩展，无需单独向量服务。Mem0 OSS 2.2.1（Apache-2.0）自带 SQLite 历史缓存在内存中，用户记忆向量持久化在 PostgreSQL。默认关闭 Mem0 遥测和 SDK 追踪。未装可选 spaCy 模型时，Mem0 可能打印 NLP 增强功能不可用的提示。模型与向量维度变更前需处理已有向量的兼容性。
+服务复用同一个 PostgreSQL。SDK 用 asyncpg，知识资产、工具原文用 psycopg。长期记忆不再写入数据库，而是保存在服务进程可访问的用户工作空间目录。pgvector 扩展仍供历史 Mem0 实验使用，生产启动不依赖它。
+
+### 用户工作空间与文件工具
+
+工作空间根目录由 `POR_WORKSPACE_DIR` 指定，默认 `.workspace`，已加入 Git 忽略。每个用户一个独立目录：
+
+```text
+.workspace/
+  users/<user_id>/
+    memory/
+      profile.md    # 稳定背景、长期目标、稳定偏好、知识基础
+      progress.md   # 学习与项目进度、近期计划、待解决问题
+    wiki/           # 业务 Agent 可读写的 Markdown 笔记
+    documents/      # 用户资料，业务 Agent 只读
+```
+
+`user_id` 来自 Bearer 认证，不接受工具参数。简单标识直接作为目录名，其他标识使用确定性哈希名，避免 `..` 或 Windows 保留名。Memory 只由系统更新逻辑维护；业务 Agent 可以读 `memory/` 和 `documents/`，只能写 `wiki/`。
+
+| 工具 | 行为 |
+| --- | --- |
+| list_files | 列出目录或单个文件，不跟随符号链接 |
+| search_files | 按关键词匹配文件名与文本行，限制返回数量与单文件大小 |
+| read_file | 按字符偏移分页读取 UTF-8 文本，返回 `version` |
+| write_file | 仅在 `wiki/` 创建新文件，已存在时失败 |
+| edit_file | 仅在 `wiki/` 修改已有文件，必须携带最近一次 `read_file` 的 `version` |
+
+写入使用用户级 asyncio 锁与工作空间锁文件串行化，Windows 与 Linux 共用同一实现；锁文件带超时清理，只保证单机或共享本地文件系统上的尽力互斥，不是分布式锁。文件先写同目录临时文件并 `fsync`，再 `os.replace` 原子替换。版本不匹配时返回错误，不覆盖新内容。路径必须是相对路径，拒绝绝对路径、`..`、反斜杠、越权目录和符号链接。单文件默认上限 256 KiB，单次读取默认 6000 字符，搜索结果默认 20 条。
 
 ### 环境变量
 
@@ -82,8 +107,11 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 | POR_PROVIDER · POR_MODEL | dashscope · qwen-plus。也保留 deepseek、volcengine 连接，分别读取 DEEPSEEK_API_KEY、ARK_API_KEY |
 | POR_ROUTER_MODEL · POR_SUMMARY_MODEL | DashScope 默认均为 qwen-flash，其他服务默认各自基础模型 |
 | POR_REQUEST_TIMEOUT_SECONDS | 90 |
-| POR_ENABLE_MEMORY · POR_MEMORY_MODEL | true · qwen-plus。记忆单独使用 DashScope 兼容接口 |
-| POR_EMBEDDING_MODEL · POR_EMBEDDING_DIMS · POR_MEMORY_TOP_K | text-embedding-v4 · 1024 · 5 |
+| POR_ENABLE_MEMORY · POR_MEMORY_MODEL | true · qwen-flash。Memory 更新单独使用 DashScope 兼容接口 |
+| POR_MEMORY_PROFILE_CHARS · POR_MEMORY_PROGRESS_CHARS | 6000 · 8000。超限时先压缩，仍超限则保留旧文件并记录失败 |
+| POR_WORKSPACE_DIR | .workspace。所有 API 进程需共享同一目录 |
+| POR_FILE_MAX_BYTES · POR_FILE_READ_CHARS | 262144 · 6000 |
+| POR_FILE_SEARCH_RESULTS · POR_FILE_LIST_LIMIT | 20 · 200 |
 | POR_RECENT_TURNS · POR_SUMMARY_THRESHOLD_CHARS | 4 · 12000 |
 | POR_MAX_MODEL_CALLS · POR_MAX_TOOL_CALLS · POR_MAX_SEARCH_CALLS | 32 · 16 · 8 |
 | POR_TOKEN_LIMIT | 默认不设已结算 Token 阈值 |
@@ -91,7 +119,7 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 
 应用侧可在启动前把经信任的 `por.plugins.McpServer(name, url, token_env)` 元组赋给 `app.state.mcp_servers`。服务只按该列表发现并向业务 Agent 授权工具。凭据从指定环境变量读取。
 
-Mem0 的 `response_callback` 单列可见的 LLM 回执，Embedding 用量为 null。组件内部调用不纳入 SDK 预算。进程硬退出可能留下 running 记录或未完成的记忆写入，无自动恢复。会话锁要求直连 PostgreSQL 或会话级连接池。
+Memory 更新调用失败会写入 Run 的 `usage.memory.update.error` 和服务日志，正常回答不受影响。删除对话或删除记忆文件不会删除历史 Session 中已经保存的旧消息；当前只保证后续长期记忆不再提供被删除的信息。进程硬退出可能留下 running 记录或旧锁文件，锁文件超过两分钟后可被新写入清理。没有自动恢复。
 
 ## 知识资产管理
 
@@ -147,6 +175,18 @@ Invoke-WebRequest -Headers $headers -Uri "$documentUrl/file" -OutFile "$example.
 Invoke-RestMethod -Method Delete -Headers $headers -Uri $documentUrl
 ```
 
+## Memory 实验与评测
+
+`experiments/memory` 保存冻结的 5 位合成用户、每人 20 轮双 Session 对话，以及 Mem0 六组对照和文件式方案。历史编号中 `A0/A1` 是 Mem0 智能提取（生产/成长提示词），`B/C/D` 是不同模型与批量策略，`E` 是 `infer=False` 原文存储；本轮文件式方案记为 `F`，避免与历史 `C` 混淆。结果与标注规则见 [RESULTS.md](experiments/memory/RESULTS.md) 和 [RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)。
+
+生产依赖不再包含 Mem0。需要复跑历史 Mem0 组时安装实验依赖：
+
+```powershell
+uv sync --group memory
+```
+
+`experiments/memory/results/` 保存本轮 F 组的原始事件、最终 Memory 文件和人工标注；`.tmp/memory_experiments/` 只作为历史 A-E 的本地原始目录，不提交。所有实验只使用合成数据。
+
 ## RAG 实验与评测
 
 `experiments/rag` 保存两轮实验资产，随 Git 冻结，不参与生产服务启动：
@@ -166,7 +206,7 @@ uv run --locked pytest -q
 
 测试账号需要创建临时数据库的权限。核心测试使用真实 PostgreSQL、SDK 和 ASGI，替身仅用于外部服务。两个 RAG 实验模块按原约定使用独立环境。
 
-真实冒烟使用独立开发库，生成随机测试身份，保留合成会话与记忆供核查，会产生服务费用。以下命令会验证两类直接路由、同一会话换意图、滚动摘要、双专业委派、跨会话召回、权限和记忆读写。启用 Tavily 时还会调用真实网页搜索与原文回查。模型工具选择和服务响应存在波动。
+真实冒烟使用独立开发库，生成随机测试身份，保留合成会话与记忆供核查，会产生服务费用。以下命令会验证两类直接路由、同一会话换意图、滚动摘要、双专业委派、跨会话 Memory、权限、五个文件工具和 Wiki 闭环。启用 Tavily 时还会调用真实网页搜索与原文回查。模型工具选择和服务响应存在波动。请把 `POR_WORKSPACE_DIR` 指向独立临时目录，避免复用开发记忆。
 
 ```powershell
 uv run --locked python scripts/smoke_growth.py

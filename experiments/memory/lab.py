@@ -31,6 +31,9 @@ GROUPS = {
     "E": (None, None, 1),
 }
 SETTINGS = Settings.from_env()
+EMBEDDING_MODEL = "text-embedding-v4"
+EMBEDDING_DIMS = 1024
+TOP_K = 5
 TRACE = ContextVar("trace", default=None)
 
 
@@ -94,11 +97,11 @@ def build(group, namespace, folder):
     if os.getenv("OPENROUTER_API_KEY"):
         raise RuntimeError("Unset the OpenRouter override for DashScope experiments")
     assert re.fullmatch("mx_[a-z0-9_]{3,35}", namespace)
-    assert (
-        SETTINGS.embedding_model,
-        SETTINGS.embedding_dims,
-        SETTINGS.memory_top_k,
-    ) == ("text-embedding-v4", 1024, 5)
+    assert (EMBEDDING_MODEL, EMBEDDING_DIMS, TOP_K) == (
+        "text-embedding-v4",
+        1024,
+        5,
+    )
     model, prompt, _ = GROUPS[group]
     key, url = connection("dashscope")
     provider = dict(api_key=key, openai_base_url=url)
@@ -113,7 +116,7 @@ def build(group, namespace, folder):
             embedder=dict(
                 provider="openai",
                 config=dict(
-                    **provider, model=SETTINGS.embedding_model, embedding_dims=1024
+                    **provider, model=EMBEDDING_MODEL, embedding_dims=EMBEDDING_DIMS
                 ),
             ),
             vector_store=dict(
@@ -121,7 +124,7 @@ def build(group, namespace, folder):
                 config=dict(
                     connection_string=dsn.render_as_string(hide_password=False),
                     collection_name=namespace,
-                    embedding_model_dims=1024,
+                    embedding_model_dims=EMBEDDING_DIMS,
                 ),
             ),
         )

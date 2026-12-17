@@ -9,7 +9,6 @@ dependencies = [
     "asyncpg>=0.30,<1",
     "fastapi==0.138.0",
     "httpx==0.28.1",
-    "mem0ai==2.2.1",
     "openai==3.31.0",
     "openai-agents==0.24.0",
     "pillow==12.2.0",
@@ -23,6 +22,7 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8,<9", "ruff>=0.11,<1"]
+memory = ["mem0ai==2.2.1"]
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]

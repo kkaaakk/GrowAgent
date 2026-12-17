@@ -1,6 +1,6 @@
 # Phase 02 · GrowAgent 长期记忆诊断
 
-2026-12-16，上海时间。基线 `f5c9b08`，Windows、Python 3.11、Mem0 OSS 2.2.1、PostgreSQL 17.12、vector 1.0.0。真实 DashScope、真实 Mem0、真实 pgvector。仅实验，生产默认值未变。[复现与标注](README.md) · [冻结对话](cases.txt) · [逐用户标签和排名](audit.jsonl)
+2026-12-16，上海时间。基线 `f5c9b08`，Windows、Python 3.11、Mem0 OSS 2.2.1、PostgreSQL 17.12、vector 1.0.0。真实 DashScope、真实 Mem0、真实 pgvector。仅实验，生产默认值未变。[复现与标注](README.md) · [冻结对话](cases.txt) · [逐用户标签和排名](audit.jsonl) · [2026-12-17 文件式 Memory（F）](RESULTS_FILE.md)
 
 ## 验收结论
 

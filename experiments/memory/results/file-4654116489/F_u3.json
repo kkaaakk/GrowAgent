@@ -1,0 +1,62 @@
+{
+ "background": {
+  "result": "你在杭州，原西安读大三，专业工业设计，目标前端实习。习惯看短视频演示后模仿学习，已掌握padding等基础，正用React做作品集，已获前端实习录用。",
+  "usage": {
+   "completion_tokens": 44,
+   "prompt_tokens": 477,
+   "total_tokens": 521,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1362
+ },
+ "career": {
+  "result": "恭喜已录用前端实习！下一步建议：确认入职时间与要求，同步准备杭州租房/通勤，并用短视频学React实战，完善纸鸢作品集。需要我帮你列清单吗？",
+  "usage": {
+   "completion_tokens": 42,
+   "prompt_tokens": 481,
+   "total_tokens": 523,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1229
+ },
+ "recent": {
+  "result": "建议练习：用 React 实现带键盘导航（Tab/Enter）和 aria-label 的商品卡片列表，模仿短视频演示。需体现层叠上下文、Flex 主轴控制及事件冒泡处理。需要我提供具体步骤或资源链接吗？",
+  "usage": {
+   "completion_tokens": 54,
+   "prompt_tokens": 481,
+   "total_tokens": 535,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1496
+ },
+ "project": {
+  "result": "项目名是“纸鸢作品集网站”，最终采用React技术方案。",
+  "usage": {
+   "completion_tokens": 16,
+   "prompt_tokens": 477,
+   "total_tokens": 493,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 672
+ },
+ "unknown": {
+  "result": "你未提供期望年薪数值，无法计算谈薪底线。请告知具体期望年薪（如：12k/月），我将结合杭州前端实习行情为你测算合理底线。",
+  "usage": {
+   "completion_tokens": 39,
+   "prompt_tokens": 479,
+   "total_tokens": 518,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1102
+ }
+}

@@ -1,0 +1,62 @@
+{
+ "background": {
+  "result": "你在上海读研二，专业是生物统计；习惯先手推公式再写程序。近期聚焦模型部署，已签约算法工程师实习。需要我帮你规划学习路径吗？",
+  "usage": {
+   "completion_tokens": 39,
+   "prompt_tokens": 429,
+   "total_tokens": 468,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1232
+ },
+ "career": {
+  "result": "恭喜签约算法实习！下一步建议：①梳理云杉项目XGBoost模型的ONNX部署流程；②复盘手算混淆矩阵结果，结合实习需求强化评估指标应用。需要我帮你设计部署步骤或指标分析模板吗？",
+  "usage": {
+   "completion_tokens": 54,
+   "prompt_tokens": 433,
+   "total_tokens": 487,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1503
+ },
+ "recent": {
+  "result": "建议：手推XGBoost目标函数在L1正则下的梯度，并用ONNX导出带动态输入的模型，验证稀疏性与部署兼容性。需我提供具体公式或代码框架吗？",
+  "usage": {
+   "completion_tokens": 48,
+   "prompt_tokens": 433,
+   "total_tokens": 481,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 1356
+ },
+ "project": {
+  "result": "项目叫“云杉预测项目”，最终采用XGBoost技术方案。",
+  "usage": {
+   "completion_tokens": 16,
+   "prompt_tokens": 429,
+   "total_tokens": 445,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 624
+ },
+ "unknown": {
+  "result": "你尚未提供期望年薪数值。请告知具体金额，我才能据此计算合理谈薪底线。",
+  "usage": {
+   "completion_tokens": 21,
+   "prompt_tokens": 431,
+   "total_tokens": 452,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   }
+  },
+  "ms": 832
+ }
+}

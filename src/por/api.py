@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import logging
 import os
 import re
 from contextlib import asynccontextmanager
@@ -15,7 +14,6 @@ from anyio import CancelScope
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import OperationalError
 
 from por.chat import Chat, execute, frames
@@ -23,18 +21,17 @@ from por.config import ConfigurationError, Settings
 from por.data_platform import api as knowledge_api
 from por.data_platform.documents import DocumentError
 from por.data_platform.storage import StorageError
-from por.memory import Memories
+from por.memory import FileMemory
 from por.sessions import Store
 
 
 @asynccontextmanager
 async def lifespan(app):
-    app.state.memory = Memories()
+    app.state.memory = FileMemory()
     app.state.store = None
     try:
         yield
     finally:
-        await app.state.memory.close()
         if app.state.store:
             await app.state.store.engine.dispose()
 
@@ -176,45 +173,3 @@ async def chat(request: Request, active=Depends(active_chat, scope="request")):
         if await request.is_disconnected():
             raise HTTPException(499, "Client disconnected")
     return await task
-
-
-class MemoryEdit(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: str = Field(min_length=1, max_length=2000)
-
-
-async def memory_request(operation):
-    try:
-        return await operation
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logging.getLogger(__name__).warning(
-            "Memory unavailable: %s", type(exc).__name__
-        )
-        raise HTTPException(503, "Memory unavailable") from exc
-
-
-@app.get("/memories")
-async def memories(request: Request, owner: Owner, q: str | None = None):
-    return await memory_request(
-        request.app.state.memory.query(Settings.from_env(), owner, q)
-    )
-
-
-@app.patch("/memories/{memory_id}", status_code=204)
-async def edit_memory(
-    request: Request, memory_id: UUID, body: MemoryEdit, owner: Owner
-):
-    await memory_request(
-        request.app.state.memory.change(
-            Settings.from_env(), owner, str(memory_id), body.text
-        )
-    )
-
-
-@app.delete("/memories/{memory_id}", status_code=204)
-async def delete_memory(request: Request, memory_id: UUID, owner: Owner):
-    await memory_request(
-        request.app.state.memory.change(Settings.from_env(), owner, str(memory_id))
-    )

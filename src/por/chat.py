@@ -32,7 +32,7 @@ class Chat(BaseModel):
     stream: bool = False
 
 
-async def answer(turn, client, message, memories, tools):
+async def answer(turn, client, message, snapshot, tools):
     run = turn.memory
     start = business_agents(client, run, tools)[turn.route]
     run.emit("agent", agent=start.name)
@@ -40,7 +40,7 @@ async def answer(turn, client, message, memories, tools):
         context=Invocation(run),
         session=turn.session,
         hooks=HOOKS,
-        run_config=business_config(turn, memories),
+        run_config=business_config(turn, snapshot),
         max_turns=12,
     )
     if run.events is None:
@@ -90,16 +90,37 @@ async def execute(turn: Turn, message, memory, servers):
             turn.route = await classify(
                 client, turn, message, visible_history(history)[-2:]
             )
-            refs = await memory.exchange(run, message, stats)
+            snapshot = None
+            if run.settings.memory_enabled:
+                try:
+                    snapshot = await memory.load(run, message)
+                    stats["read"] = {"chars": snapshot["chars"] if snapshot else 0}
+                except Exception as exc:
+                    stats["read"] = {"error": type(exc).__name__}
+                    log.warning(
+                        "Memory read failed run=%s error=%s",
+                        run.run_id,
+                        type(exc).__name__,
+                    )
             await compress(client, turn, history)
             async with mcp_tools(servers) as tools:
-                output = await answer(turn, client, message, refs, tools)
+                output = await answer(turn, client, message, snapshot, tools)
         turn.usage = await run.budget.finish()
         turn.usage["memory"] = stats
         result = await turn.save("completed")
         if run.settings.memory_enabled:
             try:
-                await memory.exchange(run, message, stats, output)
+                await memory.update(run, message, output, history, stats)
+            except Exception as exc:
+                stats["update"] = {"error": type(exc).__name__}
+                log.warning(
+                    "Memory update failed run=%s error=%s",
+                    run.run_id,
+                    type(exc).__name__,
+                )
+            with CancelScope(shield=True), suppress(Exception):
+                turn.usage = await run.budget.finish()
+                turn.usage["memory"] = stats
                 result["elapsed_ms"] = round((perf_counter() - turn.started) * 1000)
                 await turn.conn.execute(
                     runs.update()
@@ -107,13 +128,6 @@ async def execute(turn: Turn, message, memory, servers):
                     .values(usage=turn.usage, elapsed_ms=result["elapsed_ms"])
                 )
                 await turn.conn.commit()
-            except Exception as exc:
-                log.warning(
-                    "Post-commit memory failed run=%s error=%s",
-                    run.run_id,
-                    type(exc).__name__,
-                )
-                stats["error"] = type(exc).__name__
         return dict(**result, answer=output)
     except BaseException as error:
         if not turn.committed:

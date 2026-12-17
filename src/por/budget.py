@@ -79,6 +79,29 @@ class Budget:
                     )
                     self.settled += usage.get("total_tokens", 0)
 
+    @asynccontextmanager
+    async def auxiliary(self, component: str):
+        """Meter a system call made after the user-facing Run has settled."""
+        receipt = dict(kind="model", component=component, status="admitted")
+        async with self.lock:
+            self.receipts.append(receipt)
+        start = perf_counter()
+        usage = {}
+        status = "unconfirmed"
+        try:
+            yield usage
+            status = "returned"
+        except httpx.HTTPStatusError as exc:
+            status = "failed"
+            usage["http_status"] = exc.response.status_code
+            raise
+        finally:
+            async with self.lock:
+                receipt.update(
+                    usage, status=status, ms=round((perf_counter() - start) * 1000)
+                )
+                self.settled += usage.get("total_tokens", 0)
+
     async def finish(self) -> dict:
         async with self.lock:
             self.closed = True

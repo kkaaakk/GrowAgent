@@ -9,6 +9,7 @@ import type {
   MemoryUpdateStats,
   ReferenceItem,
   UsageInfo,
+  WikiUpdateItem,
 } from "@/types/api";
 import { translateBackendError } from "@/lib/errors";
 import { uuid } from "@/lib/utils";
@@ -23,12 +24,6 @@ export interface ExecutionStep {
   status: "running" | "done" | "failed";
   startedAt: number;
   endedAt?: number;
-}
-
-export interface WikiUpdateItem {
-  path: string;
-  title: string;
-  action: "created" | "updated";
 }
 
 export interface TurnMeta {
@@ -69,14 +64,13 @@ export interface LocalTurn {
 }
 
 export interface CompleteRunExtras {
-  wikiUpdates?: WikiUpdateItem[];
   references?: ReferenceItem[];
   referencesSupported?: boolean;
-  wikiWriteDetected?: boolean;
 }
 
 interface ChatStoreState {
   streams: Record<string, StreamState>;
+  /** Stable metadata map: keyed by `run_id` for committed Runs, local turn id otherwise. */
   runMeta: Record<string, Record<string, TurnMeta>>;
   localTurns: Record<string, LocalTurn[]>;
 
@@ -92,6 +86,7 @@ interface ChatStoreState {
     extras: CompleteRunExtras,
     queryClient: QueryClient,
   ) => void;
+  hydrateRun: (sessionId: string, runId: string, meta: TurnMeta) => void;
   failStream: (
     sessionId: string,
     userMessage: string,
@@ -101,6 +96,7 @@ interface ChatStoreState {
   abortStream: (sessionId: string) => void;
   patchMeta: (sessionId: string, metaKey: string, patch: Partial<TurnMeta>) => void;
   clearSessionTransient: (sessionId: string) => void;
+  resetAll: () => void;
 }
 
 function makeMeta(): TurnMeta {
@@ -263,6 +259,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   completeRun: (sessionId, result, extras, queryClient) => {
     const stream = get().streams[sessionId];
     const usage = result.usage;
+    const wikiUpdates = result.wiki_updates?.length ? result.wiki_updates : undefined;
+    const memoryUpdate = usage?.memory?.update ?? null;
     const meta: TurnMeta = {
       ...(stream?.meta ?? makeMeta()),
       runId: result.run_id,
@@ -272,35 +270,68 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       usage,
       references: extras.references,
       referencesSupported: extras.referencesSupported,
-      wikiUpdates: extras.wikiUpdates && extras.wikiUpdates.length ? extras.wikiUpdates : undefined,
-      memoryUpdate: usage?.memory?.update ?? null,
+      wikiUpdates,
+      memoryUpdate,
       memoryReadChars: usage?.memory?.read?.chars,
       wikiAutoSave: usage?.memory?.wiki?.auto_save,
       wikiExplicitSave: usage?.memory?.wiki?.explicit_save,
       status: "done",
     };
 
-    // Update history cache optimistically with the committed pair; the next
-    // background refetch returns the authoritative server history.
-    let assistantIndex = -1;
+    // Update history cache optimistically; every message carries the stable
+    // run_id, so refreshed server history resolves the same metadata entry.
     queryClient.setQueryData<ChatMessage[]>(getHistoryKey(sessionId), (old) => {
       const base = old ?? [];
-      assistantIndex = base.length + 1;
+      if (base.some((message) => message.run_id === result.run_id)) return base;
       return [
         ...base,
-        { role: "user", content: stream?.userMessage ?? "" },
-        { role: "assistant", content: result.answer },
+        {
+          id: `u-${result.run_id}`,
+          role: "user",
+          content: stream?.userMessage ?? "",
+          run_id: result.run_id,
+        },
+        {
+          id: `a-${result.run_id}`,
+          role: "assistant",
+          content: result.answer,
+          run_id: result.run_id,
+        },
       ];
     });
     void queryClient.invalidateQueries({ queryKey: getHistoryKey(sessionId) });
     void queryClient.invalidateQueries({ queryKey: ["sessions"] });
 
+    const memoryChanged =
+      memoryUpdate?.status === "updated" || memoryUpdate?.status === "deleted";
+    if (memoryChanged) {
+      void queryClient.invalidateQueries({ queryKey: ["memory-files"] });
+    }
+    if (wikiUpdates?.length) {
+      void queryClient.invalidateQueries({ queryKey: ["wiki-pages"] });
+      wikiUpdates.forEach((update) => {
+        void queryClient.invalidateQueries({ queryKey: ["wiki-page", update.path] });
+      });
+    }
+
     const { [sessionId]: _removed, ...restStreams } = get().streams;
-    const sessionMeta = { ...(get().runMeta[sessionId] ?? {}) };
-    if (assistantIndex >= 0) sessionMeta[`h${assistantIndex}`] = meta;
     set({
       streams: restStreams,
-      runMeta: { ...get().runMeta, [sessionId]: sessionMeta },
+      runMeta: {
+        ...get().runMeta,
+        [sessionId]: { ...(get().runMeta[sessionId] ?? {}), [result.run_id]: meta },
+      },
+    });
+  },
+
+  hydrateRun: (sessionId, runId, meta) => {
+    const current = get().runMeta[sessionId]?.[runId];
+    if (current && current.status !== "error") return;
+    set({
+      runMeta: {
+        ...get().runMeta,
+        [sessionId]: { ...(get().runMeta[sessionId] ?? {}), [runId]: meta },
+      },
     });
   },
 
@@ -383,6 +414,10 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     const { [sessionId]: _removed, ...restStreams } = get().streams;
     set({ streams: restStreams });
   },
+
+  resetAll: () => {
+    set({ streams: {}, runMeta: {}, localTurns: {} });
+  },
 }));
 
 export function translateStreamError(raw: string): string {
@@ -397,4 +432,9 @@ export function resolveMeta(
 ): TurnMeta | null {
   if (metaKey === "stream") return state.streams[sessionId]?.meta ?? null;
   return state.runMeta[sessionId]?.[metaKey] ?? null;
+}
+
+export function citedReferenceCount(meta: TurnMeta | null | undefined): number {
+  if (!meta?.referencesSupported || !meta.references) return 0;
+  return meta.references.filter((item) => item.cited === true).length;
 }

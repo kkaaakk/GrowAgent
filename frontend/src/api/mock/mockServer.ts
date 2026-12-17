@@ -47,7 +47,7 @@ interface MockWikiEntry {
 }
 
 interface MockState {
-  sessions: { session_id: string; created_at: string }[];
+  sessions: { session_id: string; title: string; created_at: string }[];
   histories: Record<string, ChatMessage[]>;
   wiki: Map<string, MockWikiEntry>;
   wikiSettings: WikiSettings;
@@ -56,7 +56,6 @@ interface MockState {
     MemoryFileName,
     { label: string; fileName: string; content: string; version: string | null; updated_at: string }
   >;
-  prefs: { web: boolean; personal: boolean };
   refsByRun: Record<string, ReferenceItem[]>;
   runs: Record<string, RunInfo>;
   busySessions: Set<string>;
@@ -144,11 +143,15 @@ function wikiSeedToEntry(seed: (typeof mockWikiSeeds)[number]): MockWikiEntry {
 function createInitialState(): MockState {
   const sessions = mockSessionSeeds.map((seed) => ({
     session_id: seed.session_id,
+    title: seed.title,
     created_at: seed.created_at,
   }));
   const histories: Record<string, ChatMessage[]> = {};
   mockSessionSeeds.forEach((seed) => {
-    histories[seed.session_id] = seed.history.map((m) => ({ ...m }));
+    histories[seed.session_id] = seed.history.map((m, index) => ({
+      ...m,
+      id: `seed-${seed.session_id}-${index}`,
+    }));
   });
   const wiki = new Map<string, MockWikiEntry>();
   mockWikiSeeds.forEach((seed) => wiki.set(seed.path, wikiSeedToEntry(seed)));
@@ -170,7 +173,6 @@ function createInitialState(): MockState {
         updated_at: "2026-12-16T21:05:00+08:00",
       },
     },
-    prefs: { web: false, personal: true },
     refsByRun: {},
     runs: {},
     busySessions: new Set(),
@@ -319,7 +321,7 @@ function writeWikiFromAgent(
   runId: string,
   titleHint: string,
   body: string,
-): { path: string; title: string; created: boolean } {
+): { path: string; title: string; created: boolean; version: string; updated_at: string } {
   const existingPath = state.wiki.has("learning/conditional-probability.md")
     ? "learning/conditional-probability.md"
     : null;
@@ -343,7 +345,7 @@ function writeWikiFromAgent(
     };
     next.version = hash64(serializeWiki(next));
     state.wiki.set(path, next);
-    return { path, title: next.title, created: false };
+    return { path, title: next.title, created: false, version: next.version, updated_at: next.updated_at };
   }
   const entry: MockWikiEntry = {
     title: titleHint,
@@ -357,7 +359,7 @@ function writeWikiFromAgent(
   };
   entry.version = hash64(serializeWiki(entry));
   state.wiki.set(path, entry);
-  return { path, title: entry.title, created: true };
+  return { path, title: entry.title, created: true, version: entry.version, updated_at: entry.updated_at };
 }
 
 /* ------------------------------ chat mock ------------------------------ */
@@ -483,7 +485,7 @@ interface ScenarioPlan {
   preamble?: string;
 }
 
-function planScenario(message: string): ScenarioPlan {
+function planScenario(message: string, prefs: { web: boolean; personal: boolean }): ScenarioPlan {
   const text = message.trim();
   const isWiki = /(保存|沉淀|整理|记录|总结).{0,12}(wiki|Wiki|笔记|知识|学习)|写.{0,6}wiki/i.test(text);
   const isCareer = /(岗位|求职|简历|面试|职业|实习|工作)/.test(text);
@@ -499,9 +501,13 @@ function planScenario(message: string): ScenarioPlan {
   }
   if (isCareer || isManager) {
     const refs = [
-      ...(state.prefs.personal ? mockReferencesByScenario.career.filter((r) => r.kind === "personal") : []),
-      ...(state.prefs.web ? mockReferencesByScenario.web : []),
+      ...(prefs.personal ? mockReferencesByScenario.career.filter((r) => r.kind === "personal") : []),
+      ...(prefs.web ? mockReferencesByScenario.web : []),
     ];
+    refs.forEach((item) => {
+      item.cited = true;
+      item.status = "cited";
+    });
     return {
       route: isManager ? "manager" : "career",
       scenario: isManager ? "manager" : "career",
@@ -510,11 +516,13 @@ function planScenario(message: string): ScenarioPlan {
       preamble: isManager ? "我先分别了解你的学习进度与求职方向。" : undefined,
     };
   }
-  const refs = state.prefs.personal && /(条件概率|概率|我的|资料)/.test(text)
-    ? mockReferencesByScenario.learning
-    : state.prefs.web
-      ? mockReferencesByScenario.web
-      : [];
+  const refs = (
+    prefs.personal && /(条件概率|概率|我的|资料)/.test(text)
+      ? mockReferencesByScenario.learning
+      : prefs.web
+        ? mockReferencesByScenario.web
+        : []
+  ).map((item) => ({ ...item, cited: true, status: "cited" }));
   const answer =
     /(条件概率|概率|贝叶斯|投篮|罚球)/.test(text)
       ? LEARNING_ANSWER
@@ -529,7 +537,14 @@ function planScenario(message: string): ScenarioPlan {
 }
 
 async function mockChatResponse(
-  body: { session_id?: string; request_id?: string; message?: string; stream?: boolean },
+  body: {
+    session_id?: string;
+    request_id?: string;
+    message?: string;
+    stream?: boolean;
+    options?: { retrieval?: { web?: boolean; personal?: boolean } };
+    attachments?: string[];
+  },
   signal?: AbortSignal | null,
 ): Promise<Response> {
   const { session_id: sessionId, request_id: requestId, message, stream } = body ?? {};
@@ -541,8 +556,29 @@ async function mockChatResponse(
   if (state.busySessions.has(sessionId)) {
     return errorResponse(409, "Session busy");
   }
+  const prefs = {
+    personal: body.options?.retrieval?.personal !== false,
+    web: body.options?.retrieval?.web === true,
+  };
+  if (Array.isArray(body.attachments)) {
+    for (const documentId of body.attachments) {
+      if (!state.docs.some((doc) => doc.document_id === documentId)) {
+        return errorResponse(422, {
+          error: "attachment_unavailable",
+          detail: `附件 ${documentId} 不存在或不属于当前用户。`,
+        });
+      }
+    }
+  }
   const history = state.histories[sessionId] ?? (state.histories[sessionId] = []);
-  const plan = planScenario(message);
+  const plan = planScenario(message, prefs);
+  if (plan.refs.length) {
+    const markers = plan.refs
+      .slice(0, 2)
+      .map((ref) => `[${ref.id}]`)
+      .join("");
+    plan.answer = `${plan.answer}\n\n引用来源：${markers}`;
+  }
   const runId = uid("mock-run");
   const started = Date.now();
   const useTools =
@@ -550,14 +586,19 @@ async function mockChatResponse(
     plan.scenario === "manager" ||
     plan.scenario === "wiki" ||
     (plan.scenario === "learning" && plan.refs.length > 0);
+  let wikiUpdate:
+    | { path: string; title: string; created: boolean; version: string; updated_at: string }
+    | null = null;
 
   if (!stream) {
     await sleep(mockDelayMs * 4);
-    history.push({ role: "user", content: message });
-    history.push({ role: "assistant", content: plan.answer });
+    if (!session.title) session.title = message.slice(0, 24);
+    history.push({ id: uid("msg-u"), role: "user", content: message, run_id: runId });
+    history.push({ id: uid("msg-a"), role: "assistant", content: plan.answer, run_id: runId });
     const result: ChatResult = {
       run_id: runId,
       session_id: sessionId,
+      title: session.title,
       status: "completed",
       route: plan.route,
       agent: plan.route,
@@ -654,7 +695,7 @@ async function mockChatResponse(
         } else if (plan.scenario === "career") {
           send("agent", { agent: "career" });
           await sleep(mockDelayMs);
-          if (state.prefs.personal) {
+          if (prefs.personal) {
             const callId = uid("call");
             send("tool", { agent: "career", name: "search_knowledge", status: "started", call_id: callId });
             await sleep(mockDelayMs * 6);
@@ -704,7 +745,7 @@ async function mockChatResponse(
             ms: 124,
             search: false,
           });
-          writeWikiFromAgent(
+          wikiUpdate = writeWikiFromAgent(
             sessionId,
             runId,
             "条件概率学习总结",
@@ -723,7 +764,7 @@ async function mockChatResponse(
         } else {
           send("agent", { agent: "learning" });
           await sleep(mockDelayMs);
-          if (useTools && state.prefs.personal) {
+          if (useTools && prefs.personal) {
             const callId = uid("call");
             send("tool", { agent: "learning", name: "search_knowledge", status: "started", call_id: callId });
             await sleep(mockDelayMs * 5);
@@ -765,8 +806,8 @@ async function mockChatResponse(
 
         const memoryChanged = plan.scenario === "learning" && /(记住|我的目标|偏好)/.test(message);
         const memoryUpdate = memoryChanged
-          ? { status: "updated" as const, profile_chars: 268, progress_chars: 302, calls: 1, deleted_lines: 0, ms: 1640 }
-          : { status: "unchanged" as const, profile_chars: 231, progress_chars: 302, calls: 1, deleted_lines: 0, ms: 1380 };
+          ? { status: "updated" as const, changed_files: ["profile"] as MemoryFileName[], profile_chars: 268, progress_chars: 302, calls: 1, deleted_lines: 0, ms: 1640 }
+          : { status: "unchanged" as const, changed_files: [], profile_chars: 231, progress_chars: 302, calls: 1, deleted_lines: 0, ms: 1380 };
 
         const inputTokens = receipts
           .filter((r) => r.kind === "model" && typeof r.input_tokens === "number")
@@ -785,19 +826,32 @@ async function mockChatResponse(
             update: memoryUpdate,
           },
         });
+        if (!session.title) session.title = message.slice(0, 24);
         const result: ChatResult = {
           run_id: runId,
           session_id: sessionId,
+          title: session.title,
           status: "completed",
           route: plan.route,
           agent: plan.route,
           usage,
           elapsed_ms: Date.now() - started,
           answer: plan.answer,
+          wiki_updates: wikiUpdate
+            ? [
+                {
+                  path: wikiUpdate.path,
+                  title: wikiUpdate.title,
+                  action: wikiUpdate.created ? ("created" as const) : ("updated" as const),
+                  version: wikiUpdate.version,
+                  updated_at: wikiUpdate.updated_at,
+                },
+              ]
+            : undefined,
         };
 
-        history.push({ role: "user", content: message });
-        history.push({ role: "assistant", content: plan.answer });
+        history.push({ id: uid("msg-u"), role: "user", content: message, run_id: runId });
+        history.push({ id: uid("msg-a"), role: "assistant", content: plan.answer, run_id: runId });
         state.refsByRun[runId] = plan.refs;
         state.runs[runId] = {
           run_id: runId,
@@ -860,23 +914,21 @@ export async function mockFetch(inputPath: string, init: RequestInit = {}): Prom
     return jsonResponse(data);
   }
 
-  // Mock preferences (not part of the real backend protocol)
-  if (pathname === "/__mock/prefs") {
-    if (method === "POST") {
-      state.prefs = {
-        web: Boolean(jsonBody.web),
-        personal: jsonBody.personal !== false,
-      };
-    }
-    return jsonResponse(state.prefs);
-  }
-
   // Sessions
+  if (method === "GET" && pathname === "/capabilities") {
+    return jsonResponse({
+      retrieval: { personal: true, web: true },
+      memory_files: true,
+      references: true,
+      sessions: { rename: true, title: true },
+      mock: true,
+    });
+  }
   if (method === "POST" && pathname === "/sessions") {
-    const session = { session_id: uid("s-mock"), created_at: nowIso() };
+    const session = { session_id: uid("s-mock"), title: "", created_at: nowIso() };
     state.sessions.unshift(session);
     state.histories[session.session_id] = [];
-    return jsonResponse({ session_id: session.session_id }, 201);
+    return jsonResponse({ session_id: session.session_id, title: "" }, 201);
   }
   if (method === "GET" && pathname === "/sessions") {
     const items: SessionItem[] = [...state.sessions].sort((a, b) =>
@@ -893,6 +945,16 @@ export async function mockFetch(inputPath: string, init: RequestInit = {}): Prom
     return jsonResponse(state.histories[id] ?? []);
   }
   match = /^\/sessions\/([^/]+)$/.exec(pathname);
+  if (method === "PATCH" && match) {
+    const session = state.sessions.find((s) => s.session_id === match![1]);
+    if (!session) return errorResponse(404, "Session not found");
+    const title = typeof jsonBody.title === "string" ? jsonBody.title.trim() : "";
+    if (!title || title.length > 80) {
+      return errorResponse(422, "Session title must be 1-80 characters.");
+    }
+    session.title = title;
+    return jsonResponse({ session_id: session.session_id, title: session.title, created_at: session.created_at });
+  }
   if (method === "DELETE" && match) {
     const id = match[1];
     if (!state.sessions.some((s) => s.session_id === id)) {
@@ -906,7 +968,14 @@ export async function mockFetch(inputPath: string, init: RequestInit = {}): Prom
   // Chat
   if (method === "POST" && pathname === "/chat") {
     return mockChatResponse(
-      jsonBody as { session_id?: string; request_id?: string; message?: string; stream?: boolean },
+      jsonBody as {
+        session_id?: string;
+        request_id?: string;
+        message?: string;
+        stream?: boolean;
+        options?: { retrieval?: { web?: boolean; personal?: boolean } };
+        attachments?: string[];
+      },
       init.signal,
     );
   }
@@ -915,10 +984,18 @@ export async function mockFetch(inputPath: string, init: RequestInit = {}): Prom
   match = /^\/runs\/([^/]+)\/references$/.exec(pathname);
   if (method === "GET" && match) {
     const runId = match[1];
+    const items = (state.refsByRun[runId] ?? []).map((item) => ({
+      ...item,
+      cited: true,
+      status: "cited",
+    }));
     return jsonResponse({
       run_id: runId,
       supported: true,
-      items: state.refsByRun[runId] ?? [],
+      items,
+      retrieved_count: items.length,
+      cited_count: items.length,
+      invalid_citations: [],
       mock: true,
     });
   }
@@ -1154,7 +1231,7 @@ export async function mockFetch(inputPath: string, init: RequestInit = {}): Prom
       const content = typeof jsonBody.content === "string" ? jsonBody.content : "";
       const expected = typeof jsonBody.expected_version === "string" ? jsonBody.expected_version : null;
       if (expected !== file.version) {
-        return errorResponse(409, { error: "Version conflict", current_version: file.version });
+        return errorResponse(409, "记忆文件已被其他操作更新（版本冲突），请重新加载最新内容后再保存。");
       }
       file.content = content;
       file.version = hash64(content);
@@ -1171,7 +1248,7 @@ export async function mockFetch(inputPath: string, init: RequestInit = {}): Prom
     if (method === "DELETE") {
       const version = params.get("version");
       if (version && version !== file.version) {
-        return errorResponse(409, { error: "Version conflict", current_version: file.version });
+        return errorResponse(409, "记忆文件已被其他操作更新（版本冲突），请重新加载后再清除。");
       }
       file.content = "";
       file.version = hash64("");

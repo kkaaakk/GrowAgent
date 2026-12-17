@@ -3,7 +3,7 @@ import { BookOpen, Check, Copy, Quote, RotateCcw, Sparkles } from "lucide-react"
 import { copyText } from "@/lib/utils";
 import type { RunDetailTab } from "@/stores/uiStore";
 import type { TurnMeta } from "./chatStore";
-import { retrievalToolCount } from "./ExecutionTrace";
+import { citedReferenceCount } from "./chatStore";
 
 export interface AnswerActionsProps {
   content: string;
@@ -11,6 +11,8 @@ export interface AnswerActionsProps {
   onRegenerate?: () => void;
   onOpenDetail: (tab: RunDetailTab) => void;
   canRegenerate?: boolean;
+  /** "again" asks the question again as a new turn; "retry" retries a failed/aborted turn. */
+  actionKind?: "again" | "retry";
 }
 
 const actionClass =
@@ -22,6 +24,7 @@ export function AnswerActions({
   onRegenerate,
   onOpenDetail,
   canRegenerate = true,
+  actionKind = "again",
 }: AnswerActionsProps) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
@@ -41,11 +44,7 @@ export function AnswerActions({
     timer.current = window.setTimeout(() => setCopied(false), 1600);
   }, [content]);
 
-  const referenceCount =
-    meta.referencesSupported && meta.references
-      ? meta.references.length
-      : retrievalToolCount(meta.steps);
-
+  const citedCount = citedReferenceCount(meta);
   const wikiUpdates = meta.wikiUpdates ?? [];
   const memoryStatus = meta.memoryUpdate?.status;
   const memoryChanged = memoryStatus === "updated" || memoryStatus === "deleted";
@@ -57,11 +56,14 @@ export function AnswerActions({
   } else if (wikiUpdates.length === 1) {
     settledLabel = "Wiki 已更新";
   } else if (memoryChanged) {
-    settledLabel =
-      memoryStatus === "deleted" && meta.memoryUpdate?.deleted_lines
-        ? `记忆已更新（删除 ${meta.memoryUpdate.deleted_lines} 行）`
-        : "记忆已更新";
+    settledLabel = "记忆已更新";
   }
+
+  const actionLabel = actionKind === "retry" ? "重试" : "再次提问";
+  const actionTitle =
+    actionKind === "retry"
+      ? "重新发送这条问题并生成新的回答"
+      : "把这条问题作为新消息再次发送（不会替换当前回答）";
 
   return (
     <div className="-ml-1.5 mt-2 flex flex-wrap items-center gap-0.5">
@@ -77,21 +79,21 @@ export function AnswerActions({
           className={actionClass}
           onClick={onRegenerate}
           disabled={!canRegenerate}
-          title="基于同一条用户消息重新生成回答"
+          title={actionTitle}
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          <span>重新生成</span>
+          <span>{actionLabel}</span>
         </button>
       )}
-      {referenceCount > 0 && (
+      {citedCount > 0 && (
         <button
           type="button"
           className={actionClass}
           onClick={() => onOpenDetail("sources")}
-          title="查看引用来源"
+          title="查看回答实际引用的来源"
         >
           <Quote className="h-3.5 w-3.5" />
-          <span>来源 {referenceCount}</span>
+          <span>来源 {citedCount}</span>
         </button>
       )}
       {settledTotal > 0 && (

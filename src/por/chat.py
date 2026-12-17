@@ -5,6 +5,7 @@ import logging
 import re
 from contextlib import suppress
 from time import perf_counter
+from typing import Annotated
 from uuid import UUID
 
 from agents import Runner
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from por import models
 from por.agents import business_agents, business_config, classify, compress
 from por.budget import BudgetExceeded
+from por.citations import resolve
 from por.db import runs
 from por.events import frame
 from por.harness import HOOKS, Invocation
@@ -35,6 +37,22 @@ NO_SAVE = re.compile(
 )
 
 
+class RetrievalOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    web: bool = True
+    personal: bool = True
+
+
+class ChatOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    retrieval: RetrievalOptions = Field(default_factory=RetrievalOptions)
+
+
+AttachmentId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")]
+
+
 class Chat(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -42,6 +60,8 @@ class Chat(BaseModel):
     session_id: UUID
     message: str = Field(min_length=1, max_length=16000)
     stream: bool = False
+    options: ChatOptions = Field(default_factory=ChatOptions)
+    attachments: list[AttachmentId] = Field(default_factory=list, max_length=10)
 
 
 async def answer(turn, client, message, snapshot, tools, wiki_auto_save=True):
@@ -96,6 +116,7 @@ async def answer(turn, client, message, snapshot, tools, wiki_auto_save=True):
 async def execute(turn: Turn, message, memory, servers):
     run = turn.memory
     run.user_message = message
+    turn.user_message = message
     stats = {}
     try:
         async with models.model_client(run.settings) as client:
@@ -143,6 +164,7 @@ async def execute(turn: Turn, message, memory, servers):
                     tools,
                     preferences["wiki_auto_save"],
                 )
+        turn.citations = resolve(output, run.evidence_ids)
         turn.usage = await run.budget.finish()
         turn.usage["memory"] = stats
         result = await turn.save("completed")
@@ -166,7 +188,7 @@ async def execute(turn: Turn, message, memory, servers):
                     .values(usage=turn.usage, elapsed_ms=result["elapsed_ms"])
                 )
                 await turn.conn.commit()
-        return dict(**result, answer=output)
+        return dict(**result, answer=output, wiki_updates=run.wiki_changes)
     except BaseException as error:
         if not turn.committed:
             with CancelScope(shield=True):
@@ -180,7 +202,12 @@ async def execute(turn: Turn, message, memory, servers):
                 )
         if not isinstance(error, Exception):
             raise
-        log.warning("Run failed run=%s error=%s", run.run_id, type(error).__name__)
+        log.warning(
+            "Run failed run=%s error=%s detail=%s",
+            run.run_id,
+            type(error).__name__,
+            str(error).replace("\n", " ")[:240],
+        )
         limited = isinstance(error, BudgetExceeded)
         raise HTTPException(
             429 if limited else 502,

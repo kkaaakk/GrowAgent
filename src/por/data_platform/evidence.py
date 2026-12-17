@@ -40,6 +40,8 @@ class EvidenceRecord(BaseModel):
     url: HttpUrl | None = None
     published_on: date | None = None
     topics: tuple[EvidenceTopic, ...] = ()
+    document_id: str | None = None
+    chunk_id: str | None = None
 
     @model_validator(mode="after")
     def validate_provenance(self) -> "EvidenceRecord":
@@ -55,9 +57,18 @@ class EvidenceRecord(BaseModel):
 
 
 def record_result(
-    kind: SourceKind, title: str, text: str, locator: str, *, url: str | None = None
+    kind: SourceKind,
+    title: str,
+    text: str,
+    locator: str,
+    *,
+    url: str | None = None,
+    document_id: str | None = None,
+    chunk_id: str | None = None,
 ) -> EvidenceRecord:
-    tag = sha256(f"{locator}\0{url or ''}\0{text}".encode()).hexdigest()[:24]
+    tag = sha256(
+        f"{locator}\0{url or ''}\0{document_id or ''}\0{chunk_id or ''}\0{text}".encode()
+    ).hexdigest()[:24]
     return EvidenceRecord(
         id=f"{_PREFIX[kind]}-{tag}",
         kind=kind,
@@ -65,6 +76,8 @@ def record_result(
         text=text,
         locator=locator,
         url=url,
+        document_id=document_id,
+        chunk_id=chunk_id,
     )
 
 
@@ -112,6 +125,14 @@ def read_records(
     if set(refs) - results.keys():
         raise LookupError("A Run evidence reference is missing.")
     return [EvidenceRecord.model_validate(results[ref]) for ref in refs]
+
+
+def records_for_run(db, run_id: str) -> list[EvidenceRecord]:
+    """All evidence records saved for a Run (ownership is verified by the caller)."""
+    rows = db.execute(
+        select(_evidence.c.record).where(_evidence.c.run_id == run_id)
+    ).scalars().all()
+    return [EvidenceRecord.model_validate(row) for row in rows]
 
 
 def page(text: str, offset: int, limit: int) -> dict:

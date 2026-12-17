@@ -77,8 +77,11 @@ describe("streamChat + SSE protocol", () => {
 
     const history = await client.getSessionHistory(sid);
     expect(history).toHaveLength(2);
-    expect(history[0]).toEqual({ role: "user", content: "用篮球例子讲讲条件概率" });
+    expect(history[0]).toMatchObject({ role: "user", content: "用篮球例子讲讲条件概率" });
+    expect(history[0].id).toBeTruthy();
+    expect(history[0].run_id).toBe(done!.run_id);
     expect(history[1].content).toBe(done!.answer);
+    expect(history[1].run_id).toBe(done!.run_id);
   });
 
   it("streams career answer with real tool events and run references", async () => {
@@ -114,12 +117,12 @@ describe("streamChat + SSE protocol", () => {
     expect(refs.items.length).toBeGreaterThan(0);
     expect(refs.items.every((item) => item.mock === true)).toBe(true);
 
-    // In live mode (VITE_USE_MOCKS=false) the adapter must report the missing
-    // backend endpoint instead of calling an unimplemented route.
+    // The adapter reads the real references endpoint in live mode too.
     const { fetchRunReferences } = await import("./referencesApi");
     const liveRefs = await fetchRunReferences(done!.run_id);
-    expect(liveRefs.supported).toBe(false);
-    expect(liveRefs.items).toEqual([]);
+    expect(liveRefs.supported).toBe(true);
+    expect(liveRefs.items.length).toBeGreaterThan(0);
+    expect(liveRefs.cited_count).toBe(liveRefs.items.length);
   });
 
   it("handles reset frames when a manager run emits a preamble before delegation", async () => {
@@ -231,6 +234,51 @@ describe("streamChat + SSE protocol", () => {
         JSON.stringify(beforeMap.get(item.path)) !== JSON.stringify(item),
     );
     expect(changed).toBeDefined();
+  });
+
+  it("honours per-request retrieval switches and validates attachments", async () => {
+    const { mock, client } = await loadModules();
+    const sid = await newSession(mock.mockFetch);
+    const toolEvents: string[] = [];
+    const outcome = await client.streamChat({
+      sessionId: sid,
+      message: "结合我的资料分析数据分析实习岗位准备重点",
+      requestId: "req-switch-1",
+      retrieval: { personal: false, web: false },
+      handlers: {
+        onTool: (payload) => toolEvents.push(payload.name),
+      },
+    });
+    expect(outcome).toBe("done");
+    expect(toolEvents).not.toContain("search_knowledge");
+    const refs = await (await mock.mockFetch(`/runs/${"unused"}/references`)).json();
+    expect(refs.items).toEqual([]);
+
+    // Upload an attachment, then link it to the next chat turn.
+    const form = new FormData();
+    form.append("file", new File(["# 附件笔记\n\n内容"], "附件笔记.md", { type: "text/markdown" }));
+    const uploaded = await mock.mockFetch("/knowledge/documents", { method: "POST", body: form });
+    const doc = (await uploaded.json()) as { document_id: string };
+    let done: ChatResult | null = null;
+    const linked = await client.streamChat({
+      sessionId: sid,
+      message: "看看我上传的附件",
+      requestId: "req-attach-1",
+      attachments: [doc.document_id],
+      handlers: { onDone: (payload) => (done = payload) },
+    });
+    expect(linked).toBe("done");
+    expect(done!.status).toBe("completed");
+
+    await expect(
+      client.streamChat({
+        sessionId: sid,
+        message: "无效附件",
+        requestId: "req-attach-bad",
+        attachments: ["doc-missing"],
+        handlers: {},
+      }),
+    ).rejects.toMatchObject({ status: 422 });
   });
 
   it("maps backend error payload codes into readable messages", async () => {

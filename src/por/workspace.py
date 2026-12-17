@@ -385,6 +385,31 @@ class UserWorkspace:
             size=len(data),
         )
 
+    def read_full(self, relative: str) -> dict:
+        """Read the complete UTF-8 text of one file within the size limit."""
+        self.ensure()
+        path = self.resolve(relative)
+        if not path.is_file():
+            raise NotFound("The file does not exist.")
+        if path.stat().st_size > self.max_bytes:
+            raise TooLarge(f"The file exceeds {self.max_bytes} bytes.")
+        data = path.read_bytes()
+        if b"\x00" in data[:4096]:
+            raise PathDenied("Binary files are not readable as text.")
+        try:
+            text = data.decode("utf8")
+        except UnicodeDecodeError as exc:
+            raise WorkspaceError("The file is not valid UTF-8 text.") from exc
+        return dict(
+            path=path.relative_to(self.root).as_posix(),
+            content=text,
+            offset=0,
+            total_chars=len(text),
+            next_offset=None,
+            version=digest(data),
+            size=len(data),
+        )
+
     def _atomic(
         self,
         path: Path,
@@ -448,19 +473,66 @@ class UserWorkspace:
             size=len(data),
         )
 
+    def _memory_path(self, name: str) -> Path:
+        if name == "profile":
+            return self.root / PROFILE
+        if name == "progress":
+            return self.root / PROGRESS
+        raise PathDenied("Unknown memory file.")
+
     def memory(self) -> dict:
         self.ensure()
         result = {}
         for name, rel in (("profile", PROFILE), ("progress", PROGRESS)):
             path = self.root / rel
             if not path.exists():
-                result[name] = dict(text="", version=None)
+                result[name] = dict(text="", version=None, updated_at=None)
                 continue
             if path.is_symlink() or path.stat().st_size > self.max_bytes:
                 raise PathDenied("A memory file is invalid.")
             data = path.read_bytes()
-            result[name] = dict(text=data.decode("utf8"), version=digest(data))
+            result[name] = dict(
+                text=data.decode("utf8"),
+                version=digest(data),
+                updated_at=int(path.stat().st_mtime),
+            )
         return result
+
+    def write_memory(
+        self, name: str, content: str, expected_version: str | None
+    ) -> dict:
+        """Replace one memory file after an optimistic version check."""
+        self.ensure()
+        path = self._memory_path(name)
+        data = self._encode(content)
+        current = digest(path.read_bytes()) if path.is_file() else None
+        if expected_version is None:
+            if current is not None:
+                raise VersionConflict(
+                    "The memory file already exists; read it again.", current
+                )
+        elif current != expected_version:
+            raise VersionConflict(
+                "The memory file changed since it was read. Read it again.",
+                current,
+            )
+        version = self._atomic(path, data, expected=None, exclusive=False)
+        return dict(version=version, size=len(data))
+
+    def clear_memory(self, name: str, expected_version: str) -> dict:
+        """Empty one memory file, leaving the other memory file untouched."""
+        self.ensure()
+        path = self._memory_path(name)
+        if not path.is_file():
+            raise NotFound("The memory file does not exist.")
+        current = digest(path.read_bytes())
+        if current != expected_version:
+            raise VersionConflict(
+                "The memory file changed since it was read. Read it again.",
+                current,
+            )
+        version = self._atomic(path, b"", expected=None, exclusive=False)
+        return dict(version=version, size=0)
 
     def replace_memory(self, profile: str, progress: str, expected: dict) -> dict:
         self.ensure()

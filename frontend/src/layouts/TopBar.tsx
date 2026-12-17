@@ -1,10 +1,11 @@
 import { useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { PanelLeftOpen } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { USE_MOCKS } from "@/api/config";
+import { listSessions } from "@/features/chat/api";
 import { useUiStore } from "@/stores/uiStore";
-import { useSessionTitle } from "@/features/chat/useSessionTitle";
 
 export function TopBar() {
   const location = useLocation();
@@ -15,10 +16,18 @@ export function TopBar() {
   const activeSessionId = location.pathname.startsWith("/chat/")
     ? decodeURIComponent(location.pathname.slice("/chat/".length)).split("/")[0]
     : null;
-  const sessionTitle = useSessionTitle(activeSessionId);
+  const sessionsQuery = useQuery({
+    queryKey: ["sessions"],
+    queryFn: listSessions,
+    enabled: Boolean(activeSessionId),
+    staleTime: 15_000,
+  });
+  const activeSession = activeSessionId
+    ? sessionsQuery.data?.find((item) => item.session_id === activeSessionId)
+    : undefined;
 
   let title = "新对话";
-  if (location.pathname.startsWith("/chat/")) title = sessionTitle;
+  if (location.pathname.startsWith("/chat/")) title = activeSession?.title?.trim() || "新对话";
   else if (location.pathname.startsWith("/documents")) title = "个人资料";
   else if (location.pathname.startsWith("/wiki")) title = "成长 Wiki";
   else if (location.pathname.startsWith("/memory")) title = "我的记忆";
@@ -39,35 +48,29 @@ export function TopBar() {
         <span className="truncate text-[13.5px] font-medium text-foreground/90">{title}</span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] transition-colors",
-                USE_MOCKS
-                  ? "border-amber-300/70 bg-amber-50/80 text-amber-900 hover:bg-amber-100/70"
-                  : "border-border bg-card text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
-              )}
-            >
-              <span
+      {/* Production/live mode intentionally shows no "real backend" development badge. */}
+      {USE_MOCKS && (
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
                 className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  USE_MOCKS ? "bg-amber-500" : "bg-primary",
+                  "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] transition-colors",
+                  "border-amber-300/70 bg-amber-50/80 text-amber-900 hover:bg-amber-100/70",
                 )}
-              />
-              {USE_MOCKS ? "演示数据 · Mock" : "真实后端"}
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>
-            {USE_MOCKS
-              ? "当前为开发环境 Mock 演示数据，不代表真实后端结果"
-              : "当前连接真实 FastAPI 后端，点击查看连接与 Token 设置"}
-          </TooltipContent>
-        </Tooltip>
-      </div>
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                演示数据 · Mock
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              当前为开发环境 Mock 演示数据，不代表真实后端结果
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      )}
     </header>
   );
 }

@@ -301,9 +301,10 @@ export const mockMemorySeed = {
   },
 };
 
-export const mockSessionSeeds: { session_id: string; created_at: string; history: ChatMessage[] }[] = [
+export const mockSessionSeeds: { session_id: string; title: string; created_at: string; history: ChatMessage[] }[] = [
   {
     session_id: "s-demo-001",
+    title: "用篮球例子理解条件概率",
     created_at: "2026-12-16T10:12:00+08:00",
     history: [
       {
@@ -344,6 +345,7 @@ $$
   },
   {
     session_id: "s-demo-002",
+    title: "结合简历分析实习准备重点",
     created_at: "2026-12-15T19:40:00+08:00",
     history: [
       {
@@ -371,7 +373,7 @@ export const mockReferencesByScenario: {
 } = {
   career: [
     {
-      id: "KB-mock-resume-001",
+      id: "KB-a10000000000000000000001",
       kind: "personal",
       title: "数据分析实习简历（林晓） · 项目经历",
       snippet:
@@ -382,7 +384,7 @@ export const mockReferencesByScenario: {
       mock: true,
     },
     {
-      id: "KB-mock-note-002",
+      id: "KB-a10000000000000000000002",
       kind: "personal",
       title: "概率论课程笔记（第三章） · 条件概率",
       snippet:
@@ -393,7 +395,7 @@ export const mockReferencesByScenario: {
       mock: true,
     },
     {
-      id: "WEB-mock-003",
+      id: "WEB-a10000000000000000000003",
       kind: "web",
       title: "数据分析实习岗位常见技能要求（示例来源）",
       snippet: "多数岗位要求 SQL、Python、统计基础与业务分析能力，并看重项目复盘表达。",
@@ -405,7 +407,7 @@ export const mockReferencesByScenario: {
   ],
   learning: [
     {
-      id: "KB-mock-note-010",
+      id: "KB-a10000000000000000000010",
       kind: "personal",
       title: "概率论课程笔记（第三章） · 乘法公式",
       snippet:
@@ -418,7 +420,7 @@ export const mockReferencesByScenario: {
   ],
   web: [
     {
-      id: "WEB-mock-101",
+      id: "WEB-a10000000000000000000011",
       kind: "web",
       title: "条件概率与贝叶斯公式：直观理解（示例来源）",
       snippet: "通过具体情境说明先验概率、似然与后验概率之间的关系。",

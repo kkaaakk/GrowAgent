@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, RotateCcw } from "lucide-react";
+import { ArrowDown } from "lucide-react";
 import type { ChatMessage } from "@/types/api";
 import { MarkdownContent } from "@/components/shared/MarkdownContent";
-import { Button } from "@/components/ui/button";
 import { ErrorState, LoadingDots, PageLoading } from "@/components/shared/StateViews";
 import { cn } from "@/lib/utils";
 import type { RunDetailTab } from "@/stores/uiStore";
@@ -21,6 +20,7 @@ export interface MessageListProps {
   metaMap: Record<string, TurnMeta>;
   onRegenerate: (userMessage: string) => void;
   onOpenDetail: (metaKey: string, tab: RunDetailTab) => void;
+  onCitationClick: (metaKey: string | undefined, token: string) => void;
   regenerateDisabled?: boolean;
 }
 
@@ -52,6 +52,7 @@ export function MessageList({
   metaMap,
   onRegenerate,
   onOpenDetail,
+  onCitationClick,
   regenerateDisabled = false,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -121,17 +122,26 @@ export function MessageList({
           {messages.map((message, index) => {
             if (message.role === "user") {
               return (
-                <div key={`u-${index}`} className="mb-5">
+                <div key={message.id ?? `u-${index}`} className="mb-5">
                   <UserBubble content={message.content} />
                 </div>
               );
             }
-            const metaKey = `h${index}`;
+            const metaKey = message.run_id ?? message.id ?? `msg-${index}`;
             const meta = metaMap[metaKey];
             const precedingUser = findPrecedingUser(messages, index);
+            const citationsEnabled = Boolean(meta?.referencesSupported && meta?.references);
             return (
-              <div key={`a-${index}`} className="mb-7 animate-fade-in">
-                <MarkdownContent content={message.content} />
+              <div key={message.id ?? `a-${index}`} className="mb-7 animate-fade-in">
+                <MarkdownContent
+                  content={message.content}
+                  references={meta?.references}
+                  onCitationClick={
+                    citationsEnabled
+                      ? (token) => onCitationClick(metaKey, token)
+                      : undefined
+                  }
+                />
                 {meta && (
                   <ExecutionTrace
                     meta={meta}
@@ -139,24 +149,14 @@ export function MessageList({
                     onOpen={() => onOpenDetail(metaKey, "overview")}
                   />
                 )}
-                {meta && (
-                  <AnswerActions
-                    content={message.content}
-                    meta={meta}
-                    onRegenerate={precedingUser ? () => onRegenerate(precedingUser) : undefined}
-                    onOpenDetail={(tab) => onOpenDetail(metaKey, tab)}
-                    canRegenerate={!regenerateDisabled}
-                  />
-                )}
-                {!meta && (
-                  <AnswerActions
-                    content={message.content}
-                    meta={{ steps: [], status: "done" }}
-                    onRegenerate={precedingUser ? () => onRegenerate(precedingUser) : undefined}
-                    onOpenDetail={(tab) => onOpenDetail(metaKey, tab)}
-                    canRegenerate={!regenerateDisabled}
-                  />
-                )}
+                <AnswerActions
+                  content={message.content}
+                  meta={meta ?? { steps: [], status: "done" }}
+                  onRegenerate={precedingUser ? () => onRegenerate(precedingUser) : undefined}
+                  onOpenDetail={(tab) => onOpenDetail(metaKey, tab)}
+                  canRegenerate={!regenerateDisabled}
+                  actionKind="again"
+                />
               </div>
             );
           })}
@@ -175,7 +175,7 @@ export function MessageList({
                       <p className="text-[14px] text-muted-foreground">已停止生成，未产生回答内容。</p>
                     )}
                     <p className="mt-2 text-[12px] text-muted-foreground">
-                      已停止生成 · 本次回答未写入会话历史
+                      已停止生成 · 可通过「重试」重新发送这条问题
                     </p>
                   </>
                 )}
@@ -185,24 +185,15 @@ export function MessageList({
                     <p className="mt-1 text-[13px] leading-relaxed text-destructive/90">
                       {turn.error || "Agent 执行失败，请稍后重试。"}
                     </p>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      className="mt-2.5 bg-card"
-                      onClick={() => onRegenerate(turn.userMessage)}
-                      disabled={regenerateDisabled}
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      重新生成
-                    </Button>
                   </div>
                 )}
                 <AnswerActions
-                  content={turn.content}
+                  content={turn.status === "aborted" ? turn.content : ""}
                   meta={turn.meta}
                   onRegenerate={() => onRegenerate(turn.userMessage)}
                   onOpenDetail={(tab) => onOpenDetail(turn.id, tab)}
                   canRegenerate={!regenerateDisabled}
+                  actionKind="retry"
                 />
               </div>
             </div>
@@ -217,6 +208,7 @@ export function MessageList({
                 <ExecutionTrace
                   meta={stream.meta}
                   streaming
+                  hasText={Boolean(stream.assistantText)}
                   onOpen={() => onOpenDetail("stream", "overview")}
                 />
                 {stream.assistantText ? (

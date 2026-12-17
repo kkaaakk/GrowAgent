@@ -2,30 +2,77 @@ import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { ChatResult } from "@/types/api";
-import { USE_MOCKS } from "@/api/config";
+import type { ChatResult, RunInfo } from "@/types/api";
 import { errorMessage } from "@/lib/errors";
 import { truncate, uuid } from "@/lib/utils";
-import { createSession, streamChat } from "./api";
-import { fetchRunReferences } from "./referencesApi";
-import { listWikiPages } from "@/features/wiki/api";
-import {
-  translateStreamError,
-  useChatStore,
-  type WikiUpdateItem,
-} from "./chatStore";
+import { createSession, fetchRunReferences, getRun, getSessionHistory, streamChat } from "./api";
+import { metaFromRun } from "./runMeta";
+import { translateStreamError, useChatStore } from "./chatStore";
 
 const controllers = new Map<string, AbortController>();
 
-const WIKI_WRITE_TOOLS = new Set(["write_file", "edit_file"]);
-const RETRIEVAL_TOOLS = new Set(["search_knowledge", "read_document", "web_search", "tavily_search"]);
+/** Abort every in-flight stream (used when the authenticated user/token changes). */
+export function cancelActiveStreams() {
+  for (const controller of controllers.values()) {
+    controller.abort();
+  }
+  controllers.clear();
+}
+
+export interface SendOptions {
+  retrieval?: { web: boolean; personal: boolean };
+  attachments?: string[];
+}
+
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 export function useChatRun(sessionId: string | null) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  /**
+   * After a network break or abort, ask the backend whether the Run actually
+   * committed. Never assume the answer was not saved just because SSE dropped.
+   */
+  const reconcileRun = useCallback(
+    async (sid: string, runId: string) => {
+      let run: RunInfo | null = null;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          run = await getRun(runId);
+        } catch {
+          run = null;
+        }
+        if (run && run.status !== "running") break;
+        if (attempt < 3) await sleep(600);
+      }
+      if (!run) return "unknown" as const;
+      if (run.status === "completed") {
+        const references = await fetchRunReferences(runId);
+        const meta = metaFromRun(run, references);
+        const store = useChatStore.getState();
+        store.clearSessionTransient(sid);
+        store.hydrateRun(sid, runId, meta);
+        queryClient.setQueryData(["history", sid], await getSessionHistory(sid));
+        void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+        if (
+          meta.memoryUpdate?.status === "updated" ||
+          meta.memoryUpdate?.status === "deleted"
+        ) {
+          void queryClient.invalidateQueries({ queryKey: ["memory-files"] });
+        }
+        if (meta.wikiUpdates?.length) {
+          void queryClient.invalidateQueries({ queryKey: ["wiki-pages"] });
+        }
+        return "completed" as const;
+      }
+      return run.status;
+    },
+    [queryClient],
+  );
+
   const runTurn = useCallback(
-    async (sid: string, message: string) => {
+    async (sid: string, message: string, options: SendOptions = {}) => {
       const store = useChatStore.getState();
       if (store.streams[sid]) {
         toast.info("当前会话正在生成回答，请等待完成或先停止生成");
@@ -36,14 +83,7 @@ export function useChatRun(sessionId: string | null) {
       const controller = new AbortController();
       controllers.set(sid, controller);
 
-      // Snapshot wiki metadata before the run so real tool calls can be diffed
-      // afterwards without inventing a dedicated Wiki-update SSE event.
-      const beforeWikiPromise = listWikiPages()
-        .then((res) => new Map(res.items.map((item) => [item.path, `${item.updated_at}|${item.size}|${item.created_at}`])))
-        .catch(() => null);
-
-      let wikiWriteSeen = false;
-      let retrievalSeen = false;
+      let runId: string | null = null;
       let pendingDone: ChatResult | null = null;
       let pendingError: { error: string; run_id?: string } | null = null;
 
@@ -53,32 +93,43 @@ export function useChatRun(sessionId: string | null) {
           message,
           requestId,
           signal: controller.signal,
+          retrieval: options.retrieval,
+          attachments: options.attachments,
           handlers: {
-            onStart: (payload) => useChatStore.getState().setRunId(sid, payload),
-            onAgent: (payload) => useChatStore.getState().pushAgent(sid, payload),
-            onTool: (payload) => {
-              if (WIKI_WRITE_TOOLS.has(payload.name)) wikiWriteSeen = true;
-              if (RETRIEVAL_TOOLS.has(payload.name)) retrievalSeen = true;
-              useChatStore.getState().applyToolEvent(sid, payload);
+            onStart: (payload) => {
+              runId = payload.run_id;
+              useChatStore.getState().setRunId(sid, payload);
             },
+            onAgent: (payload) => useChatStore.getState().pushAgent(sid, payload),
+            onTool: (payload) => useChatStore.getState().applyToolEvent(sid, payload),
             onDelta: (payload) => useChatStore.getState().appendDelta(sid, payload.text),
             onReset: () => useChatStore.getState().resetDelta(sid),
             onDone: (payload) => {
               pendingDone = payload;
+              runId = payload.run_id;
             },
             onError: (payload) => {
               pendingError = payload;
+              if (payload.run_id) runId = payload.run_id;
             },
           },
         });
 
         if (outcome === "aborted") {
+          if (runId) {
+            const status = await reconcileRun(sid, runId);
+            if (status === "completed") return;
+          }
           useChatStore.getState().abortStream(sid);
           return;
         }
 
         if (outcome === "error") {
           const payload = pendingError as { error: string; run_id?: string } | null;
+          if (runId) {
+            const status = await reconcileRun(sid, runId);
+            if (status === "completed") return;
+          }
           const raw = payload?.error ?? "Agent 执行失败";
           const suffix = payload?.run_id ? `（Run ${payload.run_id.slice(0, 8)}）` : "";
           useChatStore
@@ -93,53 +144,25 @@ export function useChatRun(sessionId: string | null) {
           return;
         }
 
-        let wikiUpdates: WikiUpdateItem[] | undefined;
-        if (wikiWriteSeen) {
-          const before = await beforeWikiPromise;
-          if (before) {
-            try {
-              const after = await listWikiPages();
-              wikiUpdates = after.items
-                .filter((item) => before.get(item.path) !== `${item.updated_at}|${item.size}|${item.created_at}`)
-                .map((item) => ({
-                  path: item.path,
-                  title: item.title,
-                  action: before.has(item.path) ? ("updated" as const) : ("created" as const),
-                }));
-            } catch {
-              wikiUpdates = undefined;
-            }
-          }
-        }
-
-        let references;
-        let referencesSupported = false;
-        if (USE_MOCKS && result.run_id) {
-          const refs = await fetchRunReferences(result.run_id);
-          references = refs.items;
-          referencesSupported = refs.supported;
-        } else if (retrievalSeen) {
-          referencesSupported = false;
-        }
-
-        useChatStore
-          .getState()
-          .completeRun(
-            sid,
-            result,
-            { wikiUpdates, references, referencesSupported, wikiWriteDetected: wikiWriteSeen },
-            queryClient,
-          );
-        if (wikiUpdates && wikiUpdates.length > 0) {
-          void queryClient.invalidateQueries({ queryKey: ["wiki-pages"] });
-          wikiUpdates.forEach((update) => {
-            void queryClient.invalidateQueries({ queryKey: ["wiki-page", update.path] });
-          });
-        }
+        const refs = await fetchRunReferences(result.run_id);
+        useChatStore.getState().completeRun(
+          sid,
+          result,
+          { references: refs.supported ? refs.items : undefined, referencesSupported: refs.supported },
+          queryClient,
+        );
       } catch (error) {
         if ((error as Error)?.name === "AbortError" || controller.signal.aborted) {
+          if (runId) {
+            const status = await reconcileRun(sid, runId as string);
+            if (status === "completed") return;
+          }
           useChatStore.getState().abortStream(sid);
           return;
+        }
+        if (runId) {
+          const status = await reconcileRun(sid, runId as string);
+          if (status === "completed") return;
         }
         useChatStore.getState().failStream(sid, message, errorMessage(error));
       } finally {
@@ -147,11 +170,11 @@ export function useChatRun(sessionId: string | null) {
         if (current === controller) controllers.delete(sid);
       }
     },
-    [queryClient],
+    [queryClient, reconcileRun],
   );
 
   const sendMessage = useCallback(
-    async (message: string): Promise<boolean> => {
+    async (message: string, options: SendOptions = {}): Promise<boolean> => {
       const text = message.trim();
       if (!text) return false;
       let sid = sessionId;
@@ -159,9 +182,12 @@ export function useChatRun(sessionId: string | null) {
         if (!sid) {
           const created = await createSession();
           sid = created.session_id;
-          queryClient.setQueryData<{ session_id: string; created_at?: string }[]>(
+          queryClient.setQueryData<{ session_id: string; title?: string; created_at?: string }[]>(
             ["sessions"],
-            (old) => [{ session_id: sid as string, created_at: new Date().toISOString() }, ...(old ?? [])],
+            (old) => [
+              { session_id: sid as string, title: "", created_at: new Date().toISOString() },
+              ...(old ?? []),
+            ],
           );
           queryClient.setQueryData(["history", sid], []);
           navigate(`/chat/${sid}`);
@@ -171,7 +197,7 @@ export function useChatRun(sessionId: string | null) {
         toast.error(errorMessage(error));
         return false;
       }
-      await runTurn(sid, text);
+      await runTurn(sid, text, options);
       return true;
     },
     [navigate, queryClient, runTurn, sessionId],

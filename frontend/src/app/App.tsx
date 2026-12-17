@@ -1,9 +1,21 @@
+import { lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "@/layouts/AppLayout";
-import { ChatPage } from "@/features/chat/ChatPage";
-import { DocumentsPage } from "@/features/documents/DocumentsPage";
-import { WikiPage } from "@/features/wiki/WikiPage";
-import { MemoryPage } from "@/features/memory/MemoryPage";
+
+const ChatPage = lazy(() =>
+  import("@/features/chat/ChatPage").then((module) => ({ default: module.ChatPage })),
+);
+const DocumentsPage = lazy(() =>
+  import("@/features/documents/DocumentsPage").then((module) => ({
+    default: module.DocumentsPage,
+  })),
+);
+const WikiPage = lazy(() =>
+  import("@/features/wiki/WikiPage").then((module) => ({ default: module.WikiPage })),
+);
+const MemoryPage = lazy(() =>
+  import("@/features/memory/MemoryPage").then((module) => ({ default: module.MemoryPage })),
+);
 
 export default function App() {
   return (

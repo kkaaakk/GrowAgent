@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { Outlet, useLocation } from "react-router-dom";
+import { PageLoading } from "@/components/shared/StateViews";
 import { useUiStore } from "@/stores/uiStore";
 import { DetailPanel } from "./DetailPanel";
 import { SettingsDialog } from "./SettingsDialog";
@@ -18,7 +19,9 @@ export function AppLayout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
         <main className="min-h-0 flex-1 overflow-hidden">
-          <Outlet />
+          <Suspense fallback={<PageLoading label="正在加载页面…" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
       <DetailPanel />

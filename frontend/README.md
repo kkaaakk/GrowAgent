@@ -1,124 +1,100 @@
-# GrowAgent Frontend（Phase 03F）
+# GrowAgent Frontend（Phase 03F / 03.4）
 
-GrowAgent 个人成长 AI 工作空间的前端应用，使用 **React 18 + TypeScript + Vite + Tailwind CSS + shadcn/ui 风格组件 + Lucide + React Router + Zustand + TanStack Query + react-markdown + 原生 SSE 流解析** 从零建设。
+GrowAgent 个人成长 AI 工作空间的前端应用，技术栈：**React 18 + TypeScript + Vite + Tailwind CSS + shadcn/ui 风格组件（Radix + cva）+ Lucide + React Router + Zustand + TanStack Query + react-markdown（GFM / KaTeX / highlight.js）+ 原生 fetch SSE**。
 
-> 本目录不迁移旧 Public Opinion Research 前端代码；所有页面、组件与交互均为 GrowAgent 重新设计。
+Phase 03.4 已完成与真实后端的完整联调：真实引用来源与正文可点击引用、历史消息 Run 元数据恢复、Wiki/Memory 真实更新记录、Memory 管理、按次检索开关、附件关联、会话标题与重命名、完整 Wiki 读写与元数据编辑。详细验收见仓库根目录 `docs/PHASE_03_4_JOINT_ACCEPTANCE.md`。
 
-## 快速开始
+## 快速开始（Windows PowerShell）
 
-```bash
+```powershell
 cd frontend
 npm install
-cp .env.example .env.local     # 填入本地开发 token 等
-npm run dev                    # http://127.0.0.1:5173
+
+# 真实后端模式（默认；后端按根目录 README 启动在 http://127.0.0.1:8000）
+$env:VITE_PROXY_TARGET = 'http://127.0.0.1:8000'
+$env:VITE_API_TOKEN    = '<local-token-1>'   # 仅本地开发便利，生产构建不会打包
+$env:VITE_USE_MOCKS    = 'false'
+npm run dev -- --port 5173
+
+# Mock 界面演示模式（数据为合成演示，全部页面明确标注「演示数据 · Mock」）
+$env:VITE_USE_MOCKS    = 'true'
+npm run dev -- --port 5174
 ```
 
-默认开发代理把 `/api/*` 转发到 `http://127.0.0.1:8000`（`VITE_PROXY_TARGET` 可改），浏览器只请求同源 `/api`，不硬编码后端地址。
-
-后端先按仓库根目录 `README.md` 启动（PostgreSQL + `POST /sessions`、`POST /chat` 等）。Phase 03 的 Wiki / 文档状态与重处理等接口目前位于 `codex/phase-03-data-platform` 的开发工作区；合并前真实模式可先使用对话功能，Wiki / 文档增强能力在接口就绪后自动可用（前端已按最终契约对接）。
+开发代理把 `/api/*` 转发到 `VITE_PROXY_TARGET`，浏览器只请求同源 `/api`。也可在页面「设置」中填写 Token（仅保存在当前浏览器 `localStorage`），切换 Token 会中止生成、清空前端查询缓存与 Run 元数据并回到首页，避免跨用户缓存污染。
 
 ### 环境变量
 
-复制 `.env.example` 为 `.env.local`（已被 `.gitignore` 忽略）：
+复制 `.env.example` 为 `.env.local`（已被忽略）：
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `/api` | 浏览器请求前缀；生产可由网关把 `/api` 反代到后端根路径 |
 | `VITE_PROXY_TARGET` | `http://127.0.0.1:8000` | 仅 `vite.config.ts` 使用的开发代理目标 |
-| `VITE_API_TOKEN` | 空 | 本地开发便捷 Token（对应后端 `POR_API_TOKENS` 中某个用户的值）；也可在页面「设置」中填写并仅保存在浏览器 localStorage |
+| `VITE_API_TOKEN` | 空 | **仅开发模式**读取的便捷 Token（`import.meta.env.DEV` 保护，生产构建不会打包）；后端密钥与模型 API Key 只配置在服务端 |
 | `VITE_USE_MOCKS` | `false` | 是否启用开发环境 Mock 演示数据；**真实联调与验收必须为 `false`** |
 
-### 启动 Mock 演示模式（仅开发 / 界面演示）
-
-```bash
-# macOS / Linux / Git Bash
-VITE_USE_MOCKS=true npm run dev -- --port 5174
-
-# PowerShell
-$env:VITE_USE_MOCKS='true'; npm run dev -- --port 5174
-```
-
-Mock 模式有独立的 Vite 依赖缓存（`node_modules/.vite-mock`），不会影响真实模式的缓存；界面顶栏、页面徽标与横幅都会明确标注「演示数据 · Mock」。Mock 代码只在 `VITE_USE_MOCKS=true` 时通过动态 `import()` 加载，并只实现与真实后端相同的 HTTP/SSE 路径（另有少数契约演示端点，详见 [docs/API_INTEGRATION.md](docs/API_INTEGRATION.md)）。
+浏览器 Token 安全边界：保存在 `localStorage` 的 Bearer Token 可被同源脚本读取，仅适用于个人设备或本地开发；公共设备请勿保存生产凭据，生产部署应通过受控网关/会话机制保护，不将共享密钥写进前端环境变量。
 
 ### 常用脚本
 
 | 命令 | 作用 |
 | --- | --- |
 | `npm run dev` | 启动 Vite 开发服务器 |
-| `npm run build` | TypeScript 构建检查 + 生产构建（`dist/`） |
-| `npm run preview` | 预览生产构建 |
-| `npm run typecheck` | `tsc -b --noEmit` |
 | `npm run lint` | ESLint 9（TS + React Hooks） |
-| `npm test` | Vitest 单元测试（SSE 解析、store、Mock 协议、Markdown 工具） |
-| `npm run screenshots` | 使用 Playwright Core 驱动本机 Chrome 生成 `docs/screenshots/` 截图（需先启动 5173 真实模式与 5174 Mock 模式） |
+| `npm run typecheck` | `tsc -b --pretty false` |
+| `npm test` | Vitest 单元测试（SSE、Markdown / 引用、chatStore、Mock 协议） |
+| `npm run build` | 类型检查 + 生产构建（`dist/`，按路由懒加载拆包） |
+| `npm run screenshots` | Mock 模式截图脚本（需先在 5174 启动 `VITE_USE_MOCKS=true`） |
+| `node scripts/verify-phase034.mjs` | 真实后端浏览器验收脚本（需 5173 真实模式 + 后端 + 已上传资料，结果输出到 `docs/screenshots/` 与 `.tmp/phase034/e2e-report.json`） |
 
 ## 页面与功能
 
-默认首页是 Agent 对话页（无独立宣传页 / 数据大屏）：
-
-- `/`、`/chat/:sessionId` — 对话：多轮对话、SSE 增量渲染、Markdown（GFM 表格 / 代码高亮 / KaTeX 公式）、复制、停止生成、重新生成、自动滚动（用户上滚后不强制拉回）、失败重试；新建会话、历史会话列表、切换、本地显示名重命名、删除；执行过程默认折叠为一行低强调状态，展开为右侧详情栏。输入框含附件、个人资料检索、网络检索、发送；附件复用 `POST /knowledge/documents` 进入个人资料检索。
-- `/documents` — 个人资料：文件上传（拖拽 / 选择，标题可选）、列表、按标题搜索、类型 / 大小 / 上传时间 / 索引状态、原文预览与下载、失败重试、删除确认；上传成功与索引完成分开提示；状态按后端 `pending / processing / ready / failed` 展示。
-- `/wiki` — 成长 Wiki：左侧目录 + 搜索 + 新建条目 + 自动沉淀开关；中央 Markdown 阅读；`编辑` 模式左右分栏实时预览（标题 / 摘要 / 标签 / 路径 / 正文），乐观锁 `expected_version` 冲突提示；删除确认；关联来源在右侧详情栏展示。
-- `/memory` — 我的记忆：真实模式如实展示「后端尚无 Memory 管理接口」的待联调说明与预留契约；Mock 模式完整演示两份文件（用户画像 / 学习与项目进展）的 Markdown 阅读、编辑保存（版本校验）、清除确认。**Mock 不作为真实数据或验收结果。**
-
-### 右侧详情栏
-
-默认关闭，按需从回答底部操作栏或 Wiki 页展开，统一承载：
-
-- 执行过程：路由、最终 Agent、总耗时、模型 / 工具 / 检索次数、Token、Memory 读取、执行步骤时间线、后端调用回执（耗时与 Token）。
-- 引用来源：真实模式下展示本次检索工具调用记录并说明来源详情接口待补充；Mock 模式演示带标题、摘录、定位、原文跳转的引用卡片。
-- 沉淀记录：Wiki 更新（来自真实 `write_file` / `edit_file` 事件与 Run 前后列表比对）、Memory 更新统计（来自 `done.usage.memory.update`）。
-- 关联来源：Wiki 页面 Front Matter 里的来源记录，可跳转来源会话或个人资料。
+- `/`、`/chat/:sessionId` — 对话：
+  - 多轮历史以服务端 `title` 展示会话标题，支持服务端重命名；历史消息携带稳定 `id` 与 `run_id`，刷新后自动按 `run_id` 拉取 Run 详情与引用来源，恢复引用按钮、正文引用点击、执行详情与沉淀记录；无关联的旧消息只展示正文。
+  - 流式 SSE 渲染（`start/agent/tool/delta/reset/done/error`），Markdown（表格、代码高亮+复制、KaTeX 公式、任务列表）；正文中 `[KB-…]` / `[WEB-…]` 引用渲染为可点击角标，点击打开右侧来源面板并高亮对应引用。
+  - 回答底部操作栏：复制、**再次提问**（将同一问题作为新消息再次发送，不替换原回答）、来源 N（仅统计真实被回答引用的证据）、Wiki/Memory 沉淀入口；失败/停止的本地轮次保留**重试**。
+  - 会话中断/断连时先查询 Run 状态并刷新历史，不直接断言后端未提交；停止生成保留部分输出为未提交本地轮次，历史仍可恢复已提交结果。
+  - 输入框：紧凑选中式「个人资料」「网络检索」按钮（依据 `GET /capabilities` 展示可用状态，按次随 `/chat` 发送 `options.retrieval`）；附件先上传到个人资料并建立索引，成功后随本轮发送文档 ID，移除芯片仅取消本轮关联（不删除个人资料文件）；精简底部提示。
+  - 执行过程默认折叠为单行低强调状态；展开进入右侧详情栏，技术指标与调用回执收在可折叠区域。
+- `/documents` — 个人资料：上传（拖拽/选择）、列表与搜索、状态（pending / processing / ready / failed）、原文预览（Markdown/文本/PDF iframe/图片）、失败重试、删除确认；上传成功与索引完成/失败分开反馈。
+- `/wiki` — 成长 Wiki：目录搜索、阅读（完整长页面，不再被 6000 字符截断）、新建/编辑（标题、摘要、标签、正文实时预览；保存使用完整正文与真实版本号，409 冲突可放弃并重新加载）、删除、关联来源详情栏；自动沉淀开关移至「设置」。
+- `/memory` — 我的记忆：真实读取 `profile.md` 与 `progress.md`，Markdown 阅读、手动编辑保存（版本冲突提示与重新加载）、清除单份记忆（确认说明历史对话正文不会被删除，另一份文件不受影响）；系统自动更新后缓存自动刷新。
+- 右侧详情栏（默认关闭）：执行过程（用户可理解的步骤优先，技术数据折叠）、引用来源（区分「回答实际引用的来源」与「本轮检索未引用的证据」，展示标题、摘录、真实页码/章节/字符定位、原文入口/网页链接）、沉淀记录（后端记录的 Wiki 变更与 Memory 变更文件，字符数仅作次要信息）。
+- 设置：Token/连接测试、Wiki 自动沉淀开关、数据模式说明；真实模式顶栏不显示「真实后端」开发标识，Mock 模式显示「演示数据 · Mock」。
 
 ## 目录结构
 
 ```text
 frontend/
 ├── src/
-│   ├── app/App.tsx               # 路由
+│   ├── app/App.tsx               # 路由（页面级 React.lazy 懒加载）
 │   ├── main.tsx                  # QueryClient / Tooltip / Toaster
 │   ├── layouts/                  # AppLayout、Sidebar、TopBar、DetailPanel、SettingsDialog
 │   ├── features/
-│   │   ├── chat/                 # 对话页、Composer、消息列表、执行状态、操作栏、详情面板、store、API
-│   │   ├── documents/            # 个人资料页与上传/预览
-│   │   ├── wiki/                 # 目录、阅读、编辑、关联来源面板
-│   │   └── memory/               # 记忆页（真实待联调 / Mock 演示）
+│   │   ├── chat/                 # 对话页、Composer、MessageList、ExecutionTrace、RunDetailPanel、chatStore、runMeta、API
+│   │   ├── documents/            # 资料页与上传/预览
+│   │   ├── wiki/                 # 目录、阅读、编辑、来源面板
+│   │   └── memory/               # 记忆管理
 │   ├── api/                      # HTTP 客户端、配置、Mock 服务与 fixtures
-│   ├── components/ui/            # shadcn/ui 风格基础组件（Radix + cva + tailwind-merge）
-│   ├── components/shared/        # MarkdownContent、状态 / 空态 / 确认弹窗
-│   ├── stores/uiStore.ts         # 侧栏折叠、详情栏、本地会话别名、Mock 检索偏好
-│   ├── types/api.ts              # 与真实后端对齐的 TypeScript 接口
-│   ├── lib/                      # SSE 解析、错误映射、Markdown/Front Matter 工具
-│   └── styles/index.css          # 主题变量、排版、Markdown 与代码高亮样式
+│   ├── components/shared/        # MarkdownContent（含引用渲染与安全链接过滤）、状态组件
+│   ├── stores/uiStore.ts         # 侧栏折叠、详情栏、检索开关偏好
+│   ├── types/api.ts              # 与后端对齐的 TypeScript 契约
+│   ├── lib/                      # SSE、错误映射、citations、Markdown/Front Matter 工具
+│   └── styles/index.css
 ├── docs/
-│   ├── API_INTEGRATION.md        # 接口清单、SSE 协议、适配层、待联调事项
-│   ├── PHASE_03F_REPORT.md       # 开发与验收报告
-│   └── screenshots/              # 浏览器实际截图
-├── scripts/capture-screenshots.mjs
+│   ├── API_INTEGRATION.md        # 接口契约、SSE 协议、安全边界与已知限制
+│   ├── PHASE_03F_REPORT.md       # Phase 03F 报告（含 Phase 03.4 更新说明）
+│   └── screenshots/              # 真实与 Mock 模式截图
+├── scripts/capture-screenshots.mjs  # Mock 模式截图
+├── scripts/verify-phase034.mjs      # Phase 03.4 真实模式浏览器验收
 ├── .env.example
-├── package.json  vite.config.ts  tailwind.config.ts  ...
+└── package.json  vite.config.ts  tailwind.config.ts ...
 ```
 
-## 视觉规范
+## 视觉与工程约束
 
-- 米白纸面背景 `#FAF8F4`、暖白卡片、浅灰绿侧栏、低饱和鼠尾草绿作为唯一品牌 / 选中 / 主操作色；正文深墨色保证对比度。
-- 不使用渐变、玻璃拟态、装饰动画、大卡片堆叠或蓝色后台风格；中文使用系统字体栈 + 苹方 / 微软雅黑 / Noto Sans SC，代码使用 JetBrains Mono / Consolas 栈。
-- 回答为文档式排版，不加气泡或大卡片；用户消息使用紧凑暖灰气泡；代码块带语言标签与复制按钮；表格可横向滚动；公式 KaTeX 可滚动。
-- 所有图标来自 Lucide，不使用 Emoji 充当 UI 图标。
-
-## 数据模式与真实性的约定
-
-- 默认 `VITE_USE_MOCKS=false`：所有数据来自真实后端；顶栏显示「真实后端」。
-- 任何未实现的真实能力都不伪造成功：Memory 真实模式显示待联调；引用来源真实模式只展示真实工具调用记录；检索开关真实模式禁用并解释后端当前仅支持服务端配置。
-- Mock 仅用于开发 / 演示，所有 Mock 页面都有可见标识；不得将 Mock 截图或数据当作端到端验收结果（报告中有明确区分）。
-
-## 测试与验证
-
-```bash
-npm run lint
-npm run typecheck
-npm test
-npm run build
-```
-
-浏览器截图验证脚本见 `scripts/capture-screenshots.mjs`，详细结果与联调清单见 [docs/PHASE_03F_REPORT.md](docs/PHASE_03F_REPORT.md)。
+- 米白纸面（`#FAF8F4`）、暖白卡片、浅灰绿侧栏、低饱和鼠尾草绿强调；无渐变、无大屏、无装饰动画。
+- 正文 15px/1.8，文档式回答排版；长代码块/表格/公式可横向滚动；引用角标使用 `[1]` 形式小型边框标签。
+- 安全：Markdown 默认不渲染原始 HTML；链接仅允许 `http/https`、站内相对路径与内部 `grow-ref:` 引用协议；`javascript:`/`data:` 等被降级为纯文本；路由级懒加载拆分入口 chunk（KaTeX/highlight 位于按需加载的 Markdown chunk）。
+- Mock 仅用于界面演示，所有 Mock 页面有可见「演示数据 · Mock」标识，不作为真实验收结论。

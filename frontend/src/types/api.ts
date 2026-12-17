@@ -4,14 +4,25 @@ export interface HealthResponse {
   status: string;
 }
 
+export interface Capabilities {
+  retrieval: { personal: boolean; web: boolean };
+  memory_files?: boolean;
+  references?: boolean;
+  sessions?: { rename?: boolean; title?: boolean };
+  mock?: boolean;
+}
+
 export interface SessionItem {
   session_id: string;
+  title?: string;
   created_at?: string;
 }
 
 export interface ChatMessage {
+  id?: string;
   role: "user" | "assistant";
   content: string;
+  run_id?: string;
 }
 
 export type RouteName = "learning" | "career" | "manager";
@@ -33,6 +44,7 @@ export interface UsageReceipt {
 
 export interface MemoryUpdateStats {
   status?: "updated" | "deleted" | "unchanged";
+  changed_files?: MemoryFileName[];
   profile_chars?: number;
   progress_chars?: number;
   calls?: number;
@@ -43,7 +55,7 @@ export interface MemoryUpdateStats {
 
 export interface MemoryUsageStats {
   read?: { chars?: number; error?: string };
-  wiki?: { auto_save: boolean; explicit_save: boolean };
+  wiki?: { auto_save: boolean; explicit_save: boolean; no_save?: boolean };
   update?: MemoryUpdateStats;
 }
 
@@ -59,6 +71,14 @@ export interface UsageInfo {
   memory?: MemoryUsageStats;
 }
 
+export interface WikiUpdateItem {
+  path: string;
+  title: string;
+  action: "created" | "updated";
+  version?: string | null;
+  updated_at?: string | null;
+}
+
 export interface ChatResult {
   run_id: string;
   session_id: string;
@@ -68,6 +88,8 @@ export interface ChatResult {
   usage: UsageInfo;
   elapsed_ms: number;
   answer: string;
+  title?: string;
+  wiki_updates?: WikiUpdateItem[];
 }
 
 export interface ChatStreamStart {
@@ -99,6 +121,24 @@ export interface ChatStreamError {
   usage?: UsageInfo;
 }
 
+export interface RunTraceEntry {
+  kind: "agent" | "tool";
+  agent?: string;
+  previous?: string;
+  name?: string;
+  call_id?: string;
+  status: "running" | "done" | "failed" | "returned" | string;
+  at_ms?: number;
+  ms?: number;
+}
+
+export interface RunAttachment {
+  document_id: string;
+  title: string;
+  file_type?: string;
+  processing_status?: string;
+}
+
 export interface RunInfo {
   run_id: string;
   session_id: string;
@@ -109,6 +149,10 @@ export interface RunInfo {
   usage: UsageInfo | null;
   elapsed_ms: number | null;
   created_at?: string;
+  trace?: RunTraceEntry[] | null;
+  citations?: { cited?: string[]; invalid?: string[] } | null;
+  attachments?: RunAttachment[] | null;
+  wiki_updates?: WikiUpdateItem[];
 }
 
 /* ----------------------------- Documents ----------------------------- */
@@ -253,7 +297,7 @@ export interface MemoryFilesResponse {
   items: MemoryFile[];
 }
 
-/* ---------------------------- Mock reference --------------------------- */
+/* ---------------------------- References ----------------------------- */
 
 export interface ReferenceItem {
   id: string;
@@ -261,10 +305,21 @@ export interface ReferenceItem {
   title: string;
   snippet: string;
   locator?: string;
-  url?: string;
-  document_id?: string;
-  tool_name?: string;
-  status?: string;
+  url?: string | null;
+  document_id?: string | null;
+  chunk_id?: string | null;
+  cited?: boolean;
+  status?: "cited" | "retrieved" | string;
   score?: number;
+  mock?: boolean;
+}
+
+export interface RunReferencesResponse {
+  run_id: string;
+  supported: boolean;
+  items: ReferenceItem[];
+  retrieved_count?: number;
+  cited_count?: number;
+  invalid_citations?: string[];
   mock?: boolean;
 }

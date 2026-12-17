@@ -146,6 +146,60 @@ textarea {
   text-decoration-color: hsl(127 24% 30%);
 }
 
+.markdown-body .citation-ref {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15em;
+  height: 1.15em;
+  margin: 0 0.12em;
+  padding: 0 0.28em;
+  border: 1px solid hsl(127 17% 72%);
+  border-radius: 5px;
+  background: hsl(111 17% 92%);
+  color: hsl(127 20% 26%);
+  font-family: theme("fontFamily.mono");
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: 0.18em;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.markdown-body .citation-ref:hover {
+  border-color: hsl(127 20% 45%);
+  background: hsl(111 20% 86%);
+  text-decoration: none;
+}
+
+.markdown-body .citation-ref {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15em;
+  height: 1.15em;
+  margin: 0 0.12em;
+  padding: 0 0.28em;
+  border: 1px solid hsl(127 17% 72%);
+  border-radius: 5px;
+  background: hsl(111 17% 92%);
+  color: hsl(127 20% 26%);
+  font-family: theme("fontFamily.mono");
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: 0.18em;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.markdown-body .citation-ref:hover {
+  border-color: hsl(127 20% 45%);
+  background: hsl(111 20% 86%);
+  text-decoration: none;
+}
+
 .markdown-body strong {
   font-weight: 600;
   color: hsl(70 8% 11%);

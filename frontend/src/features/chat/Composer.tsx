@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, Check, FileText, Globe, Library, Loader2, Paperclip, Square, X } from "lucide-react";
 import { toast } from "sonner";
-import { Switch, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/primitives";
-import { apiJson } from "@/api/client";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/primitives";
 import { USE_MOCKS } from "@/api/config";
+import { getCapabilities } from "@/api/system";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes } from "@/lib/utils";
 import { useUiStore } from "@/stores/uiStore";
@@ -14,14 +15,23 @@ interface AttachmentChip {
   name: string;
   size: number;
   status: "uploading" | "ready" | "failed";
+  documentId?: string;
   detail?: string;
 }
 
 const ACCEPT =
   ".pdf,.docx,.pptx,.md,.markdown,.txt,.json,.csv,.png,.jpg,.jpeg";
 
+export interface ComposerSendOptions {
+  retrieval?: { web: boolean; personal: boolean };
+  attachments?: string[];
+}
+
 export interface ComposerProps {
-  onSend: (message: string) => Promise<boolean | void> | boolean | void;
+  onSend: (
+    message: string,
+    options?: ComposerSendOptions,
+  ) => Promise<boolean | void> | boolean | void;
   onStop?: () => void;
   isStreaming?: boolean;
   disabled?: boolean;
@@ -45,14 +55,19 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const mockPrefs = useUiStore((state) => state.mockPrefs);
-  const setMockPrefs = useUiStore((state) => state.setMockPrefs);
+  const retrievalPrefs = useUiStore((state) => state.retrievalPrefs);
+  const setRetrievalPrefs = useUiStore((state) => state.setRetrievalPrefs);
 
-  // Keep the mock server's retrieval preferences in sync (mock mode only).
-  useEffect(() => {
-    if (!USE_MOCKS) return;
-    apiJson("/__mock/prefs", { method: "POST", body: mockPrefs }).catch(() => undefined);
-  }, [mockPrefs]);
+  const capabilitiesQuery = useQuery({
+    queryKey: ["capabilities"],
+    queryFn: getCapabilities,
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const capabilities = USE_MOCKS
+    ? { personal: true, web: true }
+    : (capabilitiesQuery.data?.retrieval ?? { personal: false, web: false });
+  const capabilitiesLoading = !USE_MOCKS && capabilitiesQuery.isLoading;
 
   const resize = useCallback(() => {
     const el = textareaRef.current;
@@ -73,14 +88,26 @@ export function Composer({
     }
   }, [autoFocus]);
 
+  const uploading = attachments.some((chip) => chip.status === "uploading");
+
   const submit = async () => {
     const text = value.trim();
-    if (!text || disabled || submitting || isStreaming) return;
+    if (!text || disabled || submitting || isStreaming || uploading) return;
+    const readyAttachments = attachments
+      .filter((chip) => chip.status === "ready" && chip.documentId)
+      .map((chip) => chip.documentId as string);
     setSubmitting(true);
     try {
-      const ok = await onSend(text);
+      const ok = await onSend(text, {
+        retrieval: {
+          personal: retrievalPrefs.personal && capabilities.personal,
+          web: retrievalPrefs.web && capabilities.web,
+        },
+        attachments: readyAttachments.length ? readyAttachments : undefined,
+      });
       if (ok !== false) {
         setValue("");
+        setAttachments([]);
         requestAnimationFrame(resize);
       }
     } finally {
@@ -115,24 +142,29 @@ export function Composer({
                 ? {
                     ...chip,
                     status: "failed",
-                    detail: doc.processing_error || "索引失败",
+                    detail: doc.processing_error || "索引失败（不可检索）",
                   }
                 : chip,
             ),
           );
-          toast.error(`「${file.name}」已上传，但索引失败：${doc.processing_error || "未知原因"}`);
+          toast.error(`「${file.name}」已上传，但索引失败，暂不可检索：${doc.processing_error || "未知原因"}`);
         } else if (doc.processing_status === "ready") {
           setAttachments((prev) =>
             prev.map((chip) =>
               chip.id === chipId
-                ? { ...chip, status: "ready", detail: result.duplicate ? "已存在，复用原资料" : "已索引，可检索" }
+                ? {
+                    ...chip,
+                    status: "ready",
+                    documentId: doc.document_id,
+                    detail: result.duplicate ? "已存在，复用原资料" : "已保存至个人资料，可检索",
+                  }
                 : chip,
             ),
           );
           toast.success(
             result.duplicate
-              ? `「${file.name}」已存在于个人资料，已复用原文档`
-              : `「${file.name}」已上传并完成索引`,
+              ? `「${file.name}」已存在于个人资料，已关联本轮提问`
+              : `「${file.name}」已保存至个人资料并完成索引，已关联本轮提问`,
           );
         } else {
           setAttachments((prev) =>
@@ -155,12 +187,23 @@ export function Composer({
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const removeChip = (id: string) => {
+  const unlinkChip = (id: string) => {
     setAttachments((prev) => prev.filter((chip) => chip.id !== id));
   };
 
-  const uploading = attachments.some((chip) => chip.status === "uploading");
-  const canSend = value.trim().length > 0 && !disabled && !submitting && !isStreaming;
+  const canSend =
+    value.trim().length > 0 && !disabled && !submitting && !isStreaming && !uploading;
+
+  const personalReason = capabilities.personal
+    ? "允许本轮按需检索你上传的个人资料（开启表示允许使用，不会强制调用）"
+    : capabilitiesLoading
+      ? "正在检查服务端检索能力…"
+      : "服务端未启用个人资料检索（POR_ENABLE_RAG），无法在单次请求中开启";
+  const webReason = capabilities.web
+    ? "允许本轮按需检索公开网页（开启表示允许使用，不会强制调用）"
+    : capabilitiesLoading
+      ? "正在检查服务端检索能力…"
+      : "服务端未启用网络检索（POR_ENABLE_TAVILY / TAVILY_API_KEY），无法在单次请求中开启";
 
   return (
     <div className={cn("w-full", variant === "hero" ? "max-w-[760px]" : "max-w-[780px]")}>
@@ -185,7 +228,11 @@ export function Composer({
                       ? "border-border bg-accent/70 text-sage-ink"
                       : "border-border bg-secondary/70 text-muted-foreground",
                 )}
-                title={chip.detail}
+                title={
+                  chip.status === "ready"
+                    ? `${chip.detail} · 移除仅取消本轮关联，不会删除个人资料中的文件`
+                    : chip.detail
+                }
               >
                 {chip.status === "uploading" ? (
                   <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
@@ -197,13 +244,18 @@ export function Composer({
                 <span className="truncate">{chip.name}</span>
                 <span className="shrink-0 opacity-70">
                   {formatBytes(chip.size)}
-                  {chip.status === "uploading" ? " · 上传解析中…" : ` · ${chip.detail ?? ""}`}
+                  {chip.status === "uploading"
+                    ? ` · ${chip.detail ?? "上传解析中…"}`
+                    : chip.detail
+                      ? ` · ${chip.detail}`
+                      : ""}
                 </span>
                 <button
                   type="button"
                   className="ml-0.5 shrink-0 rounded p-0.5 opacity-60 transition-opacity hover:opacity-100"
-                  onClick={() => removeChip(chip.id)}
-                  aria-label={`移除 ${chip.name}`}
+                  onClick={() => unlinkChip(chip.id)}
+                  aria-label={`取消本轮关联 ${chip.name}`}
+                  title="取消本轮关联（不会删除个人资料中的文件）"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -235,22 +287,24 @@ export function Composer({
             variant === "hero" ? "px-2.5 pb-2.5" : "px-2 pb-2",
           )}
         >
-          <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1">
-            <RetrievalToggle
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <RetrievalButton
               icon={<Library className="h-3.5 w-3.5" />}
-              label="个人资料检索"
-              checked={USE_MOCKS ? mockPrefs.personal : false}
-              available={USE_MOCKS}
-              onCheckedChange={(checked) => setMockPrefs({ personal: checked })}
-              reason="当前由服务端 POR_ENABLE_RAG 统一配置；/chat 接口暂不接受按次检索开关（extra=forbid），待后端补充协议后启用。"
+              label="个人资料"
+              checked={retrievalPrefs.personal && capabilities.personal}
+              available={capabilities.personal}
+              loading={capabilitiesLoading}
+              onCheckedChange={(checked) => setRetrievalPrefs({ personal: checked })}
+              tooltip={personalReason}
             />
-            <RetrievalToggle
+            <RetrievalButton
               icon={<Globe className="h-3.5 w-3.5" />}
               label="网络检索"
-              checked={USE_MOCKS ? mockPrefs.web : false}
-              available={USE_MOCKS}
-              onCheckedChange={(checked) => setMockPrefs({ web: checked })}
-              reason="当前由服务端 POR_ENABLE_TAVILY 与 TAVILY_API_KEY 统一配置；/chat 接口暂不接受按次检索开关，待后端补充协议后启用。"
+              checked={retrievalPrefs.web && capabilities.web}
+              available={capabilities.web}
+              loading={capabilitiesLoading}
+              onCheckedChange={(checked) => setRetrievalPrefs({ web: checked })}
+              tooltip={webReason}
             />
           </div>
 
@@ -272,7 +326,7 @@ export function Composer({
                 </button>
               </TooltipTrigger>
               <TooltipContent>
-                添加附件：上传到「个人资料」并自动解析索引，随后可在对话中被检索
+                添加附件：保存至个人资料并建立索引，同时关联到本轮提问（可在「个人资料」中管理或删除）
               </TooltipContent>
             </Tooltip>
             <input
@@ -325,70 +379,66 @@ export function Composer({
 
       <div
         className={cn(
-          "mt-2 flex items-center justify-between gap-3 px-1 text-[11.5px] text-muted-foreground/80",
+          "mt-1.5 flex items-center justify-between gap-3 px-1 text-[11px] text-muted-foreground/75",
           variant === "docked" && "hidden sm:flex",
         )}
       >
         <span>Enter 发送 · Shift + Enter 换行</span>
-        <span>附件会先进入个人资料并完成索引，再由 Agent 自主检索</span>
+        <span>附件会保存至个人资料</span>
       </div>
     </div>
   );
 }
 
-function RetrievalToggle({
+function RetrievalButton({
   icon,
   label,
   checked,
   available,
+  loading,
   onCheckedChange,
-  reason,
+  tooltip,
 }: {
   icon: React.ReactNode;
   label: string;
   checked: boolean;
   available: boolean;
+  loading: boolean;
   onCheckedChange: (checked: boolean) => void;
-  reason: string;
+  tooltip: string;
 }) {
-  const content = (
-    <label
+  const button = (
+    <button
+      type="button"
+      aria-pressed={checked}
+      disabled={!available || loading}
+      onClick={() => onCheckedChange(!checked)}
       className={cn(
-        "inline-flex h-7 select-none items-center gap-1.5 rounded-md px-2 text-[12px] transition-colors",
-        available
-          ? "cursor-pointer text-foreground hover:bg-secondary/70"
-          : "cursor-default text-muted-foreground/85",
+        "inline-flex h-7 select-none items-center gap-1.5 rounded-md border px-2 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        checked && available
+          ? "border-primary/35 bg-accent/80 text-sage-ink"
+          : "border-transparent text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
+        !available && "cursor-not-allowed border-transparent text-muted-foreground/55 hover:bg-transparent hover:text-muted-foreground/55",
       )}
     >
-      <span className={cn(available && checked ? "text-sage-ink" : "text-muted-foreground")}>
+      <span className={cn(checked && available ? "text-sage-ink" : "text-muted-foreground")}>
         {icon}
       </span>
       <span>{label}</span>
-      <Switch
-        checked={checked}
-        onCheckedChange={onCheckedChange}
-        disabled={!available}
-        aria-label={label}
-        className="ml-0.5 h-[15px] w-[27px] [&>span]:h-[11px] [&>span]:w-[11px] data-[state=checked]:[&>span]:translate-x-[12px]"
-      />
-    </label>
+      {checked && available && <Check className="h-3 w-3" />}
+    </button>
   );
-  if (available) {
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>{content}</TooltipTrigger>
-        <TooltipContent>{label}开关（当前为 Mock 演示模式）</TooltipContent>
-      </Tooltip>
-    );
-  }
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span tabIndex={0} className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
-          {content}
+        <span
+          tabIndex={available ? -1 : 0}
+          className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          {button}
         </span>
       </TooltipTrigger>
-      <TooltipContent>{reason}</TooltipContent>
+      <TooltipContent>{tooltip}</TooltipContent>
     </Tooltip>
   );
 }

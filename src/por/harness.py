@@ -2,16 +2,22 @@
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from time import perf_counter
 
 from agents import RunHooks
 from agents.tool_context import ToolContext
+from sqlalchemy.dialects.postgresql import insert
 
 from por import db
 from por.budget import Budget
 from por.config import Settings
 from por.data_platform import evidence
 from por.data_platform.evidence import EvidenceRecord
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -30,6 +36,12 @@ class RunMemory:
     wiki_no_save: bool = False
     rag_searches: int = 0
     user_message: str = ""
+    retrieval_personal: bool = True
+    retrieval_web: bool = True
+    attachments: list[dict] = field(default_factory=list)
+    wiki_changes: list[dict] = field(default_factory=list)
+    trace: list[dict] = field(default_factory=list)
+    _started: float = field(default_factory=perf_counter)
 
     def __post_init__(self):
         self.budget = Budget(self.settings)
@@ -37,6 +49,82 @@ class RunMemory:
     def emit(self, event, **payload):
         if self.events is not None:
             self.events.put_nowait((event, payload))
+
+    def at_ms(self) -> int:
+        return round((perf_counter() - self._started) * 1000)
+
+    def add_trace(self, entry: dict) -> dict:
+        entry = {"at_ms": self.at_ms(), **entry}
+        self.trace.append(entry)
+        return entry
+
+    def finish_trace_tool(self, call_id: str, status: str) -> None:
+        for item in reversed(self.trace):
+            if (
+                item.get("kind") == "tool"
+                and item.get("status") == "running"
+                and item.get("call_id") == call_id
+            ):
+                item["status"] = status
+                item["ms"] = max(0, self.at_ms() - int(item.get("at_ms", 0)))
+                return
+
+    def record_wiki_change(
+        self, path: str, title: str, action: str, version: str | None
+    ) -> None:
+        """Record a successful Wiki tool write. The file is already on disk."""
+        for item in self.wiki_changes:
+            if item["path"] == path:
+                item.update(
+                    title=title or item.get("title", ""),
+                    version=version,
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                )
+                break
+        else:
+            self.wiki_changes.append(
+                {
+                    "path": path,
+                    "title": title,
+                    "action": action,
+                    "version": version,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+        try:
+            with db.engine().begin() as session:
+                session.execute(
+                    insert(db.wiki_changes)
+                    .values(
+                        [
+                            {
+                                "run_id": self.run_id,
+                                "path": item["path"],
+                                "title": item["title"][:300],
+                                "action": item["action"],
+                                "version": item.get("version"),
+                                "updated_at": item["updated_at"],
+                            }
+                            for item in self.wiki_changes
+                        ]
+                    )
+                    .on_conflict_do_update(
+                        index_elements=["run_id", "path"],
+                        set_={
+                            "title": insert(db.wiki_changes).excluded.title,
+                            "version": insert(db.wiki_changes).excluded.version,
+                            "updated_at": insert(db.wiki_changes).excluded.updated_at,
+                            "action": db.wiki_changes.c.action,
+                        },
+                    )
+                )
+        except Exception as exc:  # pragma: no cover - best effort persistence
+            log.warning(
+                "Wiki change record failed run=%s path=%s error=%s",
+                self.run_id,
+                path,
+                type(exc).__name__,
+            )
 
     def records(self, refs: list[str]) -> list[EvidenceRecord]:
         with db.engine().connect() as session:
@@ -101,9 +189,26 @@ class HarnessHooks(RunHooks[Invocation]):
         invocation.memory.handed_off = True
         invocation.inline_refs.clear()
         invocation._shown_ranges.clear()
+        invocation.memory.add_trace(
+            {
+                "kind": "agent",
+                "agent": to_agent.name,
+                "previous": from_agent.name,
+                "status": "done",
+            }
+        )
         invocation.memory.emit("agent", agent=to_agent.name, previous=from_agent.name)
 
     async def on_tool_start(self, context, agent, tool):
+        context.context.memory.add_trace(
+            {
+                "kind": "tool",
+                "agent": agent.name,
+                "name": tool.name,
+                "status": "running",
+                "call_id": context.tool_call_id,
+            }
+        )
         context.context.memory.emit(
             "tool",
             agent=agent.name,
@@ -113,13 +218,17 @@ class HarnessHooks(RunHooks[Invocation]):
         )
 
     async def on_tool_end(self, context, agent, tool, result):
+        status = (
+            "failed"
+            if isinstance(result, str) and result.startswith('{"error":')
+            else "returned"
+        )
+        context.context.memory.finish_trace_tool(context.tool_call_id, status)
         context.context.memory.emit(
             "tool",
             agent=agent.name,
             name=tool.name,
-            status="failed"
-            if isinstance(result, str) and result.startswith('{"error":')
-            else "returned",
+            status=status,
             call_id=context.tool_call_id,
         )
 

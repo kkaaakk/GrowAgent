@@ -33,6 +33,7 @@ function result(answer: string): ChatResult {
     usage,
     elapsed_ms: 1234,
     answer,
+    wiki_updates: [{ path: "career/plan.md", title: "求职计划", action: "created" }],
   };
 }
 
@@ -83,7 +84,6 @@ describe("chatStore run lifecycle", () => {
       "s1",
       final,
       {
-        wikiUpdates: [{ path: "career/plan.md", title: "求职计划", action: "created" }],
         references: [],
         referencesSupported: true,
       },
@@ -92,12 +92,16 @@ describe("chatStore run lifecycle", () => {
 
     state = useChatStore.getState();
     expect(state.streams.s1).toBeUndefined();
-    expect(queryClient.getQueryData(["history", "s1"])).toEqual([
-      { role: "user", content: "帮我分析岗位" },
-      { role: "assistant", content: "最终回答" },
+    const cachedHistory = queryClient.getQueryData<{ role: string; content: string; run_id?: string }[]>([
+      "history",
+      "s1",
+    ]);
+    expect(cachedHistory?.map((item) => [item.role, item.content, item.run_id])).toEqual([
+      ["user", "帮我分析岗位", "run-1234567890"],
+      ["assistant", "最终回答", "run-1234567890"],
     ]);
 
-    const meta = resolveMeta(state, "s1", "h1");
+    const meta = resolveMeta(state, "s1", "run-1234567890");
     expect(meta).not.toBeNull();
     expect(meta?.status).toBe("done");
     expect(meta?.runId).toBe("run-1234567890");

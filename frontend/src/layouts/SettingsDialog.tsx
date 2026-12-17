@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, Eye, EyeOff, PlugZap } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,29 +13,46 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/primitives";
 import { Spinner } from "@/components/shared/StateViews";
-import { API_BASE, getStoredToken, hasEnvToken, setStoredToken, USE_MOCKS } from "@/api/config";
+import {
+  API_BASE,
+  getStoredToken,
+  hasEnvToken,
+  setStoredToken,
+  USE_MOCKS,
+} from "@/api/config";
 import { checkHealth } from "@/api/system";
 import { errorMessage } from "@/lib/errors";
 import { useUiStore } from "@/stores/uiStore";
-
-const PENDING_ITEMS = [
-  "会话重命名：后端暂无 PATCH /sessions/{id}，显示名仅保存在本地浏览器",
-  "Memory 管理：后端尚无读取 / 编辑 / 清除接口，真实模式下页面显示「待联调」",
-  "引用来源详情：SSE tool 事件不含引用标题与摘录，证据查询接口待后端补充",
-  "按次检索开关：/chat 仅接受 session_id / request_id / message / stream，检索由服务端配置",
-  "附件上传：对话接口暂不支持附件，当前复用 POST /knowledge/documents 进入个人资料检索",
-  "Wiki 长页面：GET /wiki/pages/{path} 默认最多返回 6000 字符，超长页面暂不可编辑",
-];
+import { useChatStore } from "@/features/chat/chatStore";
+import { cancelActiveStreams } from "@/features/chat/useChatRun";
+import { getWikiSettings, updateWikiSettings } from "@/features/wiki/api";
 
 export function SettingsDialog() {
   const open = useUiStore((state) => state.settingsOpen);
   const setOpen = useUiStore((state) => state.setSettingsOpen);
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [testing, setTesting] = useState(false);
   const [health, setHealth] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const wikiSettingsQuery = useQuery({
+    queryKey: ["wiki-settings"],
+    queryFn: getWikiSettings,
+    enabled: open,
+    staleTime: 10_000,
+  });
+  const wikiSettingsMutation = useMutation({
+    mutationFn: (autoSave: boolean) => updateWikiSettings(autoSave),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["wiki-settings"], data);
+      toast.success(data.wiki_auto_save ? "已开启 Wiki 自动沉淀" : "已关闭 Wiki 自动沉淀");
+    },
+    onError: (error) => toast.error(`更新自动沉淀设置失败：${errorMessage(error)}`),
+  });
 
   useEffect(() => {
     if (open) {
@@ -44,10 +62,21 @@ export function SettingsDialog() {
   }, [open]);
 
   const save = () => {
-    setStoredToken(token.trim());
-    void queryClient.invalidateQueries();
-    toast.success(token.trim() ? "已保存 API Token" : "已清除本地 Token（将使用环境变量配置）");
+    const nextToken = token.trim();
+    const previousToken = getStoredToken();
+    if (nextToken !== previousToken) {
+      // Switching identity must not leak streams, cached queries or Run metadata.
+      cancelActiveStreams();
+      useChatStore.getState().resetAll();
+      queryClient.clear();
+      setStoredToken(nextToken);
+      setOpen(false);
+      navigate("/");
+      toast.success(nextToken ? "已保存 API Token 并切换身份，缓存已清空" : "已清除本地 Token，缓存已清空");
+      return;
+    }
     setOpen(false);
+    toast.success(nextToken ? "Token 未变更" : "已清除本地 Token");
   };
 
   const testConnection = async () => {
@@ -72,7 +101,7 @@ export function SettingsDialog() {
         <DialogHeader>
           <DialogTitle>设置</DialogTitle>
           <DialogDescription>
-            前端通过可配置的 API 前缀连接 GrowAgent 后端；本地开发由 Vite 代理转发。
+            配置后端连接与 Agent 行为。本地开发由 Vite 代理转发到 FastAPI 后端。
           </DialogDescription>
         </DialogHeader>
 
@@ -81,10 +110,10 @@ export function SettingsDialog() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-[12.5px] font-medium text-foreground">数据模式</p>
-                <p className="mt-0.5 text-[12px] text-muted-foreground">
+                <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
                   {USE_MOCKS
                     ? "当前构建启用了 VITE_USE_MOCKS=true：所有数据来自开发环境 Mock，仅用于界面与交互演示，不代表真实后端结果。"
-                    : "当前为真实后端模式：请求发送到下方 API 前缀，页面顶栏显示「真实后端」。"}
+                    : "当前连接真实后端服务：会话、检索、引用、Wiki 与 Memory 均读写服务端真实数据。"}
                 </p>
               </div>
               <span
@@ -94,7 +123,7 @@ export function SettingsDialog() {
                     : "shrink-0 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-sage-ink"
                 }
               >
-                {USE_MOCKS ? "Mock 演示" : "真实后端"}
+                {USE_MOCKS ? "Mock 演示" : "真实服务"}
               </span>
             </div>
           </section>
@@ -119,7 +148,7 @@ export function SettingsDialog() {
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
                 placeholder={
-                  hasEnvToken() ? "已通过 VITE_API_TOKEN 提供，可留空" : "输入 POR_API_TOKENS 中分配给你的 token"
+                  hasEnvToken() ? "已通过开发环境 VITE_API_TOKEN 提供，可留空" : "输入 POR_API_TOKENS 中分配给你的 token"
                 }
                 className="pr-9 font-mono text-[12.5px]"
                 autoComplete="off"
@@ -134,7 +163,9 @@ export function SettingsDialog() {
               </button>
             </div>
             <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-              Token 仅保存在当前浏览器的 localStorage 中，随请求头 Authorization: Bearer 发送。
+              Token 仅保存在当前浏览器的 localStorage 中，并随请求头 Authorization: Bearer 发送；同一浏览器下的其他脚本可读取它，
+              请勿在公共设备上保存生产凭据。VITE_API_TOKEN 仅作为本地开发便利配置，生产构建不会打包该变量；后端密钥与模型 API Key 只配置在服务端。
+              保存新的 Token 会中止当前生成、清空前端缓存并回到首页，避免不同用户的数据混用。
             </p>
             <div className="flex items-center gap-2 pt-1">
               <Button variant="outline" size="sm" onClick={() => void testConnection()} disabled={testing}>
@@ -160,19 +191,30 @@ export function SettingsDialog() {
             </div>
           </section>
 
-          <section className="space-y-1.5">
-            <p className="text-[12.5px] font-medium text-foreground">待联调事项（前端已做适配）</p>
-            <ul className="space-y-1 text-[11.5px] leading-relaxed text-muted-foreground">
-              {PENDING_ITEMS.map((item) => (
-                <li key={item} className="flex gap-1.5">
-                  <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="pt-1 text-[11px] text-muted-foreground/80">
-              完整接口清单与联调说明见前端文档 docs/API_INTEGRATION.md。
-            </p>
+          <section className="rounded-lg border border-border/80 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-medium text-foreground">Wiki 自动沉淀</p>
+                <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
+                  开启后，Agent 在对话中形成值得长期复用的学习总结、确定方案或复盘时，会自主创建或更新 Wiki 页面；
+                  关闭后，只有你本轮明确要求保存时才会写入。
+                </p>
+              </div>
+              {wikiSettingsQuery.isLoading ? (
+                <Spinner className="h-4 w-4 text-muted-foreground" />
+              ) : wikiSettingsQuery.isError ? (
+                <Button variant="outline" size="xs" onClick={() => void wikiSettingsQuery.refetch()}>
+                  重试
+                </Button>
+              ) : (
+                <Switch
+                  checked={wikiSettingsQuery.data?.wiki_auto_save ?? true}
+                  disabled={wikiSettingsMutation.isPending}
+                  onCheckedChange={(checked) => wikiSettingsMutation.mutate(checked)}
+                  aria-label="Wiki 自动沉淀"
+                />
+              )}
+            </div>
           </section>
         </div>
 

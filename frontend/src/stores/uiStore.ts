@@ -5,7 +5,13 @@ import type { WikiSource } from "@/types/api";
 export type RunDetailTab = "overview" | "sources" | "settled";
 
 export type DetailView =
-  | { kind: "run"; sessionId: string; metaKey: string; tab: RunDetailTab }
+  | {
+      kind: "run";
+      sessionId: string;
+      metaKey: string;
+      tab: RunDetailTab;
+      focusRef?: string;
+    }
   | { kind: "wikiSources"; path: string; title: string; sources: WikiSource[] };
 
 interface UiState {
@@ -17,18 +23,19 @@ interface UiState {
   setSettingsOpen: (open: boolean) => void;
 
   detail: DetailView | null;
-  openRunDetail: (view: { sessionId: string; metaKey: string; tab?: RunDetailTab }) => void;
+  openRunDetail: (view: {
+    sessionId: string;
+    metaKey: string;
+    tab?: RunDetailTab;
+    focusRef?: string;
+  }) => void;
   openWikiSources: (view: { path: string; title: string; sources: WikiSource[] }) => void;
   setRunDetailTab: (tab: RunDetailTab) => void;
   closeDetail: () => void;
 
-  /** Local-only display aliases (backend has no rename endpoint yet). */
-  sessionAliases: Record<string, string>;
-  setSessionAlias: (sessionId: string, alias: string | null) => void;
-
-  /** Composer retrieval preferences; interactive in mock mode only. */
-  mockPrefs: { web: boolean; personal: boolean };
-  setMockPrefs: (prefs: Partial<{ web: boolean; personal: boolean }>) => void;
+  /** Per-request retrieval permissions; the backend still applies global caps. */
+  retrievalPrefs: { web: boolean; personal: boolean };
+  setRetrievalPrefs: (prefs: Partial<{ web: boolean; personal: boolean }>) => void;
 }
 
 export const useUiStore = create<UiState>()(
@@ -42,8 +49,8 @@ export const useUiStore = create<UiState>()(
       setSettingsOpen: (open) => set({ settingsOpen: open }),
 
       detail: null,
-      openRunDetail: ({ sessionId, metaKey, tab = "overview" }) =>
-        set({ detail: { kind: "run", sessionId, metaKey, tab } }),
+      openRunDetail: ({ sessionId, metaKey, tab = "overview", focusRef }) =>
+        set({ detail: { kind: "run", sessionId, metaKey, tab, focusRef } }),
       openWikiSources: ({ path, title, sources }) =>
         set({ detail: { kind: "wikiSources", path, title, sources } }),
       setRunDetailTab: (tab) => {
@@ -52,23 +59,15 @@ export const useUiStore = create<UiState>()(
       },
       closeDetail: () => set({ detail: null }),
 
-      sessionAliases: {},
-      setSessionAlias: (sessionId, alias) => {
-        const next = { ...get().sessionAliases };
-        if (alias && alias.trim()) next[sessionId] = alias.trim().slice(0, 80);
-        else delete next[sessionId];
-        set({ sessionAliases: next });
-      },
-
-      mockPrefs: { web: false, personal: true },
-      setMockPrefs: (prefs) => set({ mockPrefs: { ...get().mockPrefs, ...prefs } }),
+      retrievalPrefs: { web: true, personal: true },
+      setRetrievalPrefs: (prefs) =>
+        set({ retrievalPrefs: { ...get().retrievalPrefs, ...prefs } }),
     }),
     {
       name: "growagent.ui.v1",
       partialize: (state) => ({
         sidebarCollapsed: state.sidebarCollapsed,
-        sessionAliases: state.sessionAliases,
-        mockPrefs: state.mockPrefs,
+        retrievalPrefs: state.retrievalPrefs,
       }),
     },
   ),

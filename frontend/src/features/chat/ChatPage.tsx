@@ -1,14 +1,19 @@
+import { useEffect, useMemo } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Sprout } from "lucide-react";
+import { toast } from "sonner";
 import { ApiError, errorMessage } from "@/lib/errors";
+import { resolveReferenceId } from "@/lib/citations";
 import { Button } from "@/components/ui/button";
 import { ErrorState, PageLoading } from "@/components/shared/StateViews";
-import { useUiStore } from "@/stores/uiStore";
-import { Composer } from "./Composer";
+import { useUiStore, type RunDetailTab } from "@/stores/uiStore";
+import { Composer, type ComposerSendOptions } from "./Composer";
 import { MessageList } from "./MessageList";
+import type { ChatMessage } from "@/types/api";
 import { getSessionHistory } from "./api";
 import { useChatStore, type LocalTurn, type TurnMeta } from "./chatStore";
+import { fetchRunMeta } from "./runMeta";
 import { useChatRun } from "./useChatRun";
 
 const SUGGESTIONS = [
@@ -22,6 +27,7 @@ const SUGGESTIONS = [
 
 const EMPTY_TURNS: LocalTurn[] = [];
 const EMPTY_META: Record<string, TurnMeta> = {};
+const EMPTY_MESSAGES: ChatMessage[] = [];
 
 function HeroGreeting() {
   return (
@@ -44,7 +50,7 @@ function EmptyConversation({
   onStop,
   isStreaming,
 }: {
-  onSend: (message: string) => Promise<boolean>;
+  onSend: (message: string, options?: ComposerSendOptions) => Promise<boolean>;
   onStop: () => void;
   isStreaming: boolean;
 }) {
@@ -99,11 +105,38 @@ export function ChatPage() {
     retry: 1,
   });
 
+  const history = useMemo(() => historyQuery.data ?? EMPTY_MESSAGES, [historyQuery.data]);
+
+  // Restore Run metadata (references / trace / usage / wiki & memory updates)
+  // for committed historical answers, keyed by stable run_id rather than index.
+  useEffect(() => {
+    if (!activeSessionId) return;
+    const existing = useChatStore.getState().runMeta[activeSessionId] ?? {};
+    const missing = Array.from(
+      new Set(
+        history
+          .filter((message) => message.role === "assistant" && message.run_id)
+          .map((message) => message.run_id as string),
+      ),
+    ).filter((runId) => !existing[runId]);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const runId of missing) {
+        const meta = await fetchRunMeta(runId);
+        if (cancelled) return;
+        if (meta) useChatStore.getState().hydrateRun(activeSessionId, runId, meta);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [history, activeSessionId]);
+
   if (!activeSessionId) {
     return <EmptyConversation onSend={sendMessage} onStop={stop} isStreaming={isStreaming} />;
   }
 
-  const history = historyQuery.data ?? [];
   const historyError = historyQuery.error ? errorMessage(historyQuery.error) : null;
   const isNotFound =
     historyQuery.error instanceof ApiError && historyQuery.error.status === 404;
@@ -147,8 +180,25 @@ export function ChatPage() {
     return <EmptyConversation onSend={sendMessage} onStop={stop} isStreaming={isStreaming} />;
   }
 
-  const openDetail = (metaKey: string, tab: "overview" | "sources" | "settled") => {
-    useUiStore.getState().openRunDetail({ sessionId: activeSessionId, metaKey, tab });
+  const openDetail = (
+    metaKey: string,
+    tab: RunDetailTab,
+    focusRef?: string,
+  ) => {
+    useUiStore
+      .getState()
+      .openRunDetail({ sessionId: activeSessionId, metaKey, tab, focusRef });
+  };
+
+  const handleCitationClick = (metaKey: string | undefined, token: string) => {
+    if (!metaKey) return;
+    const meta = metaKey === "stream" ? stream?.meta : metaMap[metaKey];
+    const refId = resolveReferenceId(token, meta?.references);
+    if (!refId) {
+      toast.info("该引用标识未匹配到本轮已验证来源，已忽略。");
+      return;
+    }
+    openDetail(metaKey, "sources", refId);
   };
 
   return (
@@ -164,6 +214,7 @@ export function ChatPage() {
         metaMap={metaMap}
         onRegenerate={(message) => void regenerate(message)}
         onOpenDetail={openDetail}
+        onCitationClick={handleCitationClick}
         regenerateDisabled={isStreaming}
       />
       <div className="shrink-0 px-4 pb-3 pt-1 sm:px-6">

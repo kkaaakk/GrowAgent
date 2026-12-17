@@ -5,7 +5,9 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
+import { citationNumber, linkCitations, shortCitationLabel } from "@/lib/citations";
 import { cn, copyText } from "@/lib/utils";
+import type { ReferenceItem } from "@/types/api";
 
 function flattenText(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -59,71 +61,119 @@ function CodeBlock({
   );
 }
 
-const components = {
-  pre({ children }: { children?: React.ReactNode }) {
-    const child = React.Children.toArray(children)[0];
-    let language = "";
-    if (React.isValidElement(child)) {
-      const className = (child.props as { className?: string }).className ?? "";
-      const match = /language-([\w+-]+)/.exec(className);
-      if (match) language = match[1];
-    }
-    const code = flattenText(children).replace(/\n$/, "");
-    return (
-      <CodeBlock code={code} language={language}>
-        {children}
-      </CodeBlock>
-    );
-  },
-  table({ children }: { children?: React.ReactNode }) {
-    return (
-      <div className="table-wrap">
-        <table>{children}</table>
-      </div>
-    );
-  },
-  a({ children, href }: { children?: React.ReactNode; href?: string }) {
-    const external = href ? /^https?:\/\//i.test(href) : false;
-    return (
-      <a
-        href={href}
-        target={external ? "_blank" : undefined}
-        rel={external ? "noreferrer noopener" : undefined}
-      >
-        {children}
-      </a>
-    );
-  },
-  input({ checked, type }: { checked?: boolean; type?: string }) {
-    if (type === "checkbox") {
+function buildComponents(
+  references: ReferenceItem[] | undefined,
+  onCitationClick: ((token: string) => void) | undefined,
+) {
+  return {
+    pre({ children }: { children?: React.ReactNode }) {
+      const child = React.Children.toArray(children)[0];
+      let language = "";
+      if (React.isValidElement(child)) {
+        const className = (child.props as { className?: string }).className ?? "";
+        const match = /language-([\w+-]+)/.exec(className);
+        if (match) language = match[1];
+      }
+      const code = flattenText(children).replace(/\n$/, "");
       return (
-        <input
-          type="checkbox"
-          checked={Boolean(checked)}
-          readOnly
-          className="mr-1.5 inline-block h-3.5 w-3.5 translate-y-[2px] accent-[hsl(127_17%_36%)]"
-        />
+        <CodeBlock code={code} language={language}>
+          {children}
+        </CodeBlock>
       );
-    }
-    return <input type={type} readOnly />;
-  },
-};
+    },
+    table({ children }: { children?: React.ReactNode }) {
+      return (
+        <div className="table-wrap">
+          <table>{children}</table>
+        </div>
+      );
+    },
+    a({ children, href }: { children?: React.ReactNode; href?: string }) {
+      if (href?.startsWith("grow-ref:")) {
+        const token = href.slice("grow-ref:".length);
+        const number = citationNumber(token, references);
+        const label = number != null ? String(number) : shortCitationLabel(token);
+        if (onCitationClick) {
+          return (
+            <button
+              type="button"
+              className="citation-ref"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onCitationClick(token);
+              }}
+              title={`查看引用来源 ${token}`}
+              aria-label={`查看引用来源 ${number ?? token}`}
+            >
+              {label}
+            </button>
+          );
+        }
+        return <span className="citation-ref">[{label}]</span>;
+      }
+      // Only allow safe link targets; never render javascript:/data: URLs.
+      if (href && /^https?:\/\//i.test(href)) {
+        return (
+          <a href={href} target="_blank" rel="noreferrer noopener">
+            {children}
+          </a>
+        );
+      }
+      if (href && /^(\/|#)/.test(href)) {
+        return <a href={href}>{children}</a>;
+      }
+      return <span>{children}</span>;
+    },
+    input({ checked, type }: { checked?: boolean; type?: string }) {
+      if (type === "checkbox") {
+        return (
+          <input
+            type="checkbox"
+            checked={Boolean(checked)}
+            readOnly
+            className="mr-1.5 inline-block h-3.5 w-3.5 translate-y-[2px] accent-[hsl(127_17%_36%)]"
+          />
+        );
+      }
+      return <input type={type} readOnly />;
+    },
+  };
+}
 
 export interface MarkdownContentProps {
   content: string;
   className?: string;
   /** Show a streaming caret at the end of the rendered document. */
   streaming?: boolean;
+  /** Resolve and render `[KB-xxxxxxxx]` citation tokens as clickable chips. */
+  references?: ReferenceItem[];
+  onCitationClick?: (token: string) => void;
 }
 
 export const MarkdownContent = React.memo(function MarkdownContent({
   content,
   className,
   streaming,
+  references,
+  onCitationClick,
 }: MarkdownContentProps) {
+  const interactive = Boolean(onCitationClick);
+  const rendered = React.useMemo(
+    () => (interactive ? linkCitations(content) : content),
+    [content, interactive],
+  );
+  const components = React.useMemo(
+    () => buildComponents(references, onCitationClick),
+    [references, onCitationClick],
+  );
   return (
     <div className={cn("markdown-body", streaming && "stream-caret", className)}>
       <ReactMarkdown
+        // Our custom anchor renderer validates protocols (http/https/relative/
+        // grow-ref) and drops anything else, so generated citation links are
+        // preserved instead of being stripped by the default URL transformer.
+        urlTransform={(url) => url}
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[
           rehypeKatex,
@@ -131,7 +181,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
         ]}
         components={components}
       >
-        {content}
+        {rendered}
       </ReactMarkdown>
     </div>
   );

@@ -37,8 +37,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/primiti
 import { errorMessage } from "@/lib/errors";
 import { cn, formatDate } from "@/lib/utils";
 import { useUiStore } from "@/stores/uiStore";
-import { deleteSession, listSessions } from "@/features/chat/api";
-import { useSessionTitle } from "@/features/chat/useSessionTitle";
+import { deleteSession, listSessions, renameSession } from "@/features/chat/api";
 import type { SessionItem } from "@/types/api";
 
 const NAV_ITEMS = [
@@ -284,13 +283,23 @@ export function Sidebar() {
 function SessionRow({ session, active }: { session: SessionItem; active: boolean }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const title = useSessionTitle(session.session_id);
-  const alias = useUiStore((state) => state.sessionAliases[session.session_id]);
-  const setSessionAlias = useUiStore((state) => state.setSessionAlias);
+  const title = session.title?.trim() || "新对话";
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  const renameMutation = useMutation({
+    mutationFn: (value: string) => renameSession(session.session_id, value),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      setRenameOpen(false);
+      toast.success("已重命名会话");
+    },
+    onError: (error) => {
+      toast.error(`重命名会话失败：${errorMessage(error)}`);
+    },
+  });
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteSession(session.session_id),
@@ -308,14 +317,21 @@ function SessionRow({ session, active }: { session: SessionItem; active: boolean
   });
 
   const openRename = () => {
-    setRenameValue(alias ?? (title === "加载中…" || title === "新对话" ? "" : title));
+    setRenameValue(title === "新对话" ? "" : title);
     setRenameOpen(true);
   };
 
   const saveRename = () => {
-    setSessionAlias(session.session_id, renameValue);
-    setRenameOpen(false);
-    toast.success(renameValue.trim() ? "已更新会话显示名称（保存在本地）" : "已恢复默认标题");
+    const value = renameValue.trim();
+    if (!value) {
+      toast.info("请输入会话名称");
+      return;
+    }
+    if (value === title) {
+      setRenameOpen(false);
+      return;
+    }
+    renameMutation.mutate(value);
   };
 
   return (
@@ -382,7 +398,7 @@ function SessionRow({ session, active }: { session: SessionItem; active: boolean
           <DialogHeader>
             <DialogTitle>重命名会话</DialogTitle>
             <DialogDescription>
-              当前后端未提供会话重命名接口（无 PATCH /sessions/{"{id}"}），显示名称保存在本机浏览器中，仅影响侧栏与标题显示，不改变服务端历史。待后端补充接口后切换为服务端存储。
+              会话标题保存在服务端，刷新页面或更换浏览器后保持一致；不会修改历史对话正文。
             </DialogDescription>
           </DialogHeader>
           <Input
@@ -400,10 +416,20 @@ function SessionRow({ session, active }: { session: SessionItem; active: boolean
             <span className="font-mono">{session.session_id.slice(0, 8)}</span>
           </p>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setRenameOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setRenameOpen(false)}
+              disabled={renameMutation.isPending}
+            >
               取消
             </Button>
-            <Button size="sm" onClick={saveRename}>
+            <Button
+              size="sm"
+              onClick={saveRename}
+              disabled={renameMutation.isPending || !renameValue.trim()}
+            >
+              {renameMutation.isPending ? <Spinner className="h-3 w-3" /> : null}
               保存
             </Button>
           </DialogFooter>

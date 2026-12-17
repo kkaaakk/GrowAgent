@@ -6,7 +6,9 @@ import type {
   ChatStreamError,
   ChatStreamStart,
   ChatStreamTool,
+  ReferenceItem,
   RunInfo,
+  RunReferencesResponse,
   SessionItem,
 } from "@/types/api";
 import { apiFetch, apiJson, apiVoid } from "@/api/client";
@@ -18,8 +20,15 @@ export async function listSessions(): Promise<SessionItem[]> {
   return apiJson<SessionItem[]>("/sessions");
 }
 
-export async function createSession(): Promise<{ session_id: string }> {
-  return apiJson<{ session_id: string }>("/sessions", { method: "POST" });
+export async function createSession(): Promise<{ session_id: string; title?: string }> {
+  return apiJson<{ session_id: string; title?: string }>("/sessions", { method: "POST" });
+}
+
+export async function renameSession(sessionId: string, title: string): Promise<SessionItem> {
+  return apiJson<SessionItem>(`/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "PATCH",
+    body: { title },
+  });
 }
 
 export async function getSessionHistory(sessionId: string): Promise<ChatMessage[]> {
@@ -32,6 +41,34 @@ export async function deleteSession(sessionId: string): Promise<void> {
 
 export async function getRun(runId: string): Promise<RunInfo> {
   return apiJson<RunInfo>(`/runs/${encodeURIComponent(runId)}`);
+}
+
+export async function fetchRunReferences(runId: string): Promise<RunReferencesResponse> {
+  try {
+    const data = await apiJson<RunReferencesResponse>(
+      `/runs/${encodeURIComponent(runId)}/references`,
+    );
+    return {
+      run_id: data.run_id ?? runId,
+      supported: data.supported !== false,
+      items: Array.isArray(data.items) ? data.items : [],
+      retrieved_count: data.retrieved_count,
+      cited_count: data.cited_count,
+      invalid_citations: data.invalid_citations,
+      mock: data.mock,
+    };
+  } catch {
+    return { run_id: runId, supported: false, items: [] };
+  }
+}
+
+export function citedReferences(refs: ReferenceItem[] | undefined): ReferenceItem[] {
+  return (refs ?? []).filter((item) => item.cited === true);
+}
+
+export interface ChatRequestOptions {
+  retrieval?: { web: boolean; personal: boolean };
+  attachments?: string[];
 }
 
 export interface ChatStreamHandlers {
@@ -53,22 +90,33 @@ export type StreamOutcome = "done" | "error" | "aborted";
  * - Text deltas append to the current preview; `reset` clears the preview when
  *   the model emitted a preamble before a tool call.
  * - `done.answer` replaces the preview; `error` is a terminal frame.
+ * - `options.retrieval` asks the backend to allow or disallow personal/web
+ *   retrieval for this Run; `attachments` links uploaded document IDs to it.
  * - Aborting the fetch disconnects the HTTP request. The real backend cancels
- *   the Run when the client disconnects, so "stop generating" and "stop
- *   receiving SSE" are the same client action against the current protocol.
+ *   the Run when the client disconnects.
  */
 export async function streamChat(options: {
   sessionId: string;
   message: string;
   requestId: string;
   signal?: AbortSignal;
+  retrieval?: { web: boolean; personal: boolean };
+  attachments?: string[];
   handlers: ChatStreamHandlers;
 }): Promise<StreamOutcome> {
   const { sessionId, message, requestId, signal, handlers } = options;
+  const body: Record<string, unknown> = {
+    session_id: sessionId,
+    request_id: requestId,
+    message,
+    stream: true,
+  };
+  if (options.retrieval) body.options = { retrieval: options.retrieval };
+  if (options.attachments?.length) body.attachments = options.attachments;
   const response = await apiFetch("/chat", {
     method: "POST",
     headers: { Accept: "text/event-stream" },
-    body: { session_id: sessionId, request_id: requestId, message, stream: true },
+    body,
     signal,
   });
 
@@ -87,7 +135,7 @@ export async function streamChat(options: {
     const text = await response.text();
     const parser = new SseParser();
     const frames = [...parser.push(text), ...parser.flush()];
-    return dispatchFrames(frames, handlers, null);
+    return dispatchFrames(frames, handlers);
   }
 
   const reader = response.body.getReader();
@@ -184,7 +232,6 @@ export async function streamChat(options: {
 function dispatchFrames(
   frames: { event: string; data: string }[],
   handlers: ChatStreamHandlers,
-  _signal: AbortSignal | null,
 ): StreamOutcome {
   let terminal: "done" | "error" | null = null;
   for (const frame of frames) {
@@ -227,8 +274,8 @@ function dispatchFrames(
 }
 
 export const sessionCapabilities = {
-  renameOnServer: false,
-  titleOnServer: false,
+  renameOnServer: true,
+  titleOnServer: true,
 };
 
 export const chatProtocol = {

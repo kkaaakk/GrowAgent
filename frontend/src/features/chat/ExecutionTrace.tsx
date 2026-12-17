@@ -55,6 +55,7 @@ function summaryLabel(steps: ExecutionStep[]): string | null {
 export interface ExecutionTraceProps {
   meta: TurnMeta;
   streaming: boolean;
+  hasText?: boolean;
   onOpen: () => void;
 }
 
@@ -62,11 +63,17 @@ export interface ExecutionTraceProps {
  * Single-line, low-emphasis execution status. No background, border or card.
  * Ordinary Q&A without tools or delegation shows nothing after completion.
  */
-export function ExecutionTrace({ meta, streaming, onOpen }: ExecutionTraceProps) {
+export function ExecutionTrace({
+  meta,
+  streaming,
+  hasText = false,
+  onOpen,
+}: ExecutionTraceProps) {
   if (streaming) {
     const running = [...meta.steps]
       .reverse()
       .find((step) => step.kind === "tool" && step.status === "running");
+    if (meta.steps.length === 0 && hasText) return null;
     let label: string;
     if (running?.name) {
       label = toolRunningLabel(running.name);

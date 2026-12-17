@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Brain,
   Check,
-  DatabaseZap,
   FileText,
   Pencil,
   RefreshCw,
@@ -16,18 +15,20 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/primitives";
-import { ConfirmDialog, EmptyState, ErrorState, PageHeader, PageLoading, Spinner } from "@/components/shared/StateViews";
+import {
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  PageLoading,
+  Spinner,
+} from "@/components/shared/StateViews";
 import { MarkdownContent } from "@/components/shared/MarkdownContent";
+import { USE_MOCKS } from "@/api/config";
 import { ApiError, errorMessage } from "@/lib/errors";
 import { cn, formatDateTime } from "@/lib/utils";
 import type { MemoryFile, MemoryFileName } from "@/types/api";
-import {
-  MEMORY_API_AVAILABLE,
-  MEMORY_ENDPOINT_PROPOSAL,
-  clearMemoryFile,
-  listMemoryFiles,
-  saveMemoryFile,
-} from "./api";
+import { clearMemoryFile, listMemoryFiles, saveMemoryFile } from "./api";
 
 const CHAR_LIMITS: Record<MemoryFileName, number> = { profile: 6000, progress: 8000 };
 
@@ -43,109 +44,6 @@ const FILE_DOC: Record<MemoryFileName, { description: string; icon: typeof UserR
 };
 
 export function MemoryPage() {
-  if (!MEMORY_API_AVAILABLE) return <MemoryUnavailable />;
-  return <MemoryWorkspace />;
-}
-
-/* --------------------------- Live mode: pending API --------------------------- */
-
-function MemoryUnavailable() {
-  return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto">
-      <div className="mx-auto w-full max-w-[880px] px-5 py-6 sm:px-8">
-        <PageHeader
-          title="我的记忆"
-          description="GrowAgent 在长期交互中维护的两份 Markdown 记忆文件，用于跨会话了解你的背景、目标与进展。"
-          actions={<Badge variant="warning">接口待联调</Badge>}
-        />
-
-        <div className="mt-5 rounded-xl border border-amber-200/70 bg-amber-50/50 px-4 py-3.5">
-          <div className="flex items-start gap-2.5">
-            <DatabaseZap className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
-            <div className="min-w-0 text-[12.5px] leading-relaxed text-amber-950">
-              <p className="font-medium">后端尚未提供 Memory 管理接口，真实模式下暂不能查看、编辑或清除记忆</p>
-              <p className="mt-1 text-amber-900/85">
-                当前后端（Phase 02 文件式 Memory）只在服务端工作空间维护{" "}
-                <span className="font-mono text-[11.5px]">memory/profile.md</span> 与{" "}
-                <span className="font-mono text-[11.5px]">memory/progress.md</span>
-                ，由系统在回答提交后调用 qwen-flash 自动更新，业务 Agent 不能写入；但{" "}
-                <span className="font-mono text-[11.5px]">src/por/api.py</span>{" "}
-                中没有暴露任何读取或管理这两个文件的 HTTP 路由。前端不会直接访问服务端文件系统，也不会伪造保存成功。
-              </p>
-              <p className="mt-1 text-amber-900/85">
-                每一次真实对话后，回答底部的「记忆已更新」提示与执行详情中的 Memory 统计仍来自真实的{" "}
-                <span className="font-mono text-[11.5px]">done.usage.memory.update</span>
-                （只在 System 确实修改了记忆文件时展示）。
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {(["profile", "progress"] as MemoryFileName[]).map((name) => {
-            const doc = FILE_DOC[name];
-            const Icon = doc.icon;
-            return (
-              <div key={name} className="rounded-lg border border-border bg-card p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-secondary text-muted-foreground">
-                      <Icon className="h-3.5 w-3.5" />
-                    </span>
-                    <div>
-                      <p className="text-[13px] font-medium text-foreground">
-                        {name === "profile" ? "用户画像" : "学习与项目进展"}
-                      </p>
-                      <p className="font-mono text-[11px] text-muted-foreground">
-                        memory/{name}.md
-                      </p>
-                    </div>
-                  </div>
-                  <Badge variant="outline">仅系统维护</Badge>
-                </div>
-                <p className="mt-2.5 text-[12px] leading-relaxed text-muted-foreground">
-                  {doc.description}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="mt-5 rounded-lg border border-border/80 bg-card p-4">
-          <h2 className="text-[13px] font-medium text-foreground">前端适配层预留的接口契约（待后端实现）</h2>
-          <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-            联调接入只需后端按以下契约提供路由，前端无需改动页面结构即可从「待联调」切换为可用状态；也可直接使用开发环境 Mock 预览完整交互（VITE_USE_MOCKS=true，页面会明确标注演示数据）。
-          </p>
-          <ul className="mt-2.5 space-y-1.5">
-            {MEMORY_ENDPOINT_PROPOSAL.map((item) => (
-              <li key={item} className="flex items-start gap-2 font-mono text-[11.5px] leading-relaxed text-foreground/85">
-                <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60" />
-                <span className="break-all">{item}</span>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2.5 text-[11.5px] leading-relaxed text-muted-foreground/85">
-            设计要点：返回值沿用后端 workspace 读取结构的 <span className="font-mono">version</span>（SHA-256），保存与清除时
-            <span className="font-mono"> 校验 expected_version </span>，冲突返回 409，与 Wiki 页面版本校验保持一致；写入沿用用户级锁与原子替换。
-          </p>
-        </div>
-
-        <div className="mt-4 flex items-start gap-2 rounded-lg bg-secondary/45 px-3.5 py-3 text-[12px] leading-relaxed text-muted-foreground">
-          <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <p>
-            为什么不在前端通过 Wiki 或文件工具间接修改 Memory？后端权限设计明确禁止业务 Agent 与通用文件工具写入
-            <span className="font-mono text-[11.5px]"> memory/</span>
-            ，Memory 只能由系统维护逻辑更新；绕过该边界会破坏 Phase 02 的隔离与审计设计。
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------------------------- Mock mode: full UI ---------------------------- */
-
-function MemoryWorkspace() {
   const [activeName, setActiveName] = useState<MemoryFileName>("profile");
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -157,6 +55,7 @@ function MemoryWorkspace() {
     queryKey: ["memory-files"],
     queryFn: listMemoryFiles,
     staleTime: 5_000,
+    refetchOnWindowFocus: true,
   });
 
   const files = filesQuery.data ?? [];
@@ -184,7 +83,11 @@ function MemoryWorkspace() {
     },
     onError: (err) => {
       if (err instanceof ApiError && err.status === 409) {
-        setError({ message: "保存失败：记忆文件已被系统或其他操作更新（版本冲突）。请刷新最新内容后再编辑。", conflict: true });
+        setError({
+          message:
+            "保存失败：记忆文件已被系统或其他操作更新（版本冲突）。请重新加载最新内容后再编辑。",
+          conflict: true,
+        });
       } else {
         setError({ message: `保存失败：${errorMessage(err)}` });
       }
@@ -202,12 +105,19 @@ function MemoryWorkspace() {
       setClearOpen(false);
       setEditing(false);
       setError(null);
-      toast.success(`已清除「${updated.label}」`);
+      toast.success(`已清除「${updated.label}」；历史对话正文不会被删除`);
     },
     onError: (err) => {
-      toast.error(`清除失败：${errorMessage(err)}`);
       setClearOpen(false);
-      void queryClient.invalidateQueries({ queryKey: ["memory-files"] });
+      if (err instanceof ApiError && err.status === 409) {
+        setError({
+          message: "清除失败：记忆文件已被系统或其他操作更新（版本冲突）。请重新加载后再操作。",
+          conflict: true,
+        });
+      } else {
+        toast.error(`清除失败：${errorMessage(err)}`);
+        void queryClient.invalidateQueries({ queryKey: ["memory-files"] });
+      }
     },
   });
 
@@ -233,12 +143,14 @@ function MemoryWorkspace() {
         <PageHeader
           title="我的记忆"
           description="GrowAgent 在长期交互中维护的两份 Markdown 记忆文件，用于跨会话了解你的背景、目标与进展。系统在回答提交后自动合并更新，你也可以在此手动修正。"
-          actions={<Badge variant="warning">Mock 演示数据</Badge>}
+          actions={USE_MOCKS ? <Badge variant="warning">Mock 演示数据</Badge> : undefined}
         />
 
-        <div className="mt-4 rounded-lg border border-amber-200/70 bg-amber-50/55 px-3.5 py-2.5 text-[12px] leading-relaxed text-amber-950">
-          当前为开发环境 Mock 演示（VITE_USE_MOCKS=true）：以下两份记忆文件为合成示例数据，保存与清除只作用于浏览器内存中的 Mock 服务，不代表真实用户记忆。真实后端尚未提供 Memory 管理接口，详见 docs/API_INTEGRATION.md。
-        </div>
+        {USE_MOCKS && (
+          <div className="mt-4 rounded-lg border border-amber-200/70 bg-amber-50/55 px-3.5 py-2.5 text-[12px] leading-relaxed text-amber-950">
+            当前为开发环境 Mock 演示（VITE_USE_MOCKS=true）：以下内容为合成示例数据，保存与清除只作用于浏览器内存中的 Mock 服务。
+          </div>
+        )}
 
         {filesQuery.isLoading ? (
           <PageLoading label="正在加载记忆文件…" />
@@ -276,7 +188,7 @@ function MemoryWorkspace() {
               <div className="flex items-center gap-1.5">
                 {!editing ? (
                   <>
-                    <Button variant="outline" size="sm" onClick={startEdit} disabled={!content.trim()}>
+                    <Button variant="outline" size="sm" onClick={startEdit}>
                       <Pencil className="h-3.5 w-3.5" />
                       编辑
                     </Button>
@@ -395,9 +307,12 @@ function MemoryWorkspace() {
               )}
             </div>
 
-            <p className="mt-3 text-[11.5px] leading-relaxed text-muted-foreground/85">
-              Memory 由系统在每次回答提交后使用 qwen-flash 维护：<span className="font-mono">profile.md</span> 保存稳定背景、长期目标、稳定偏好与知识基础；
-              <span className="font-mono"> progress.md</span> 保存当前进度、近期计划与待解决问题。历史会话中已经保存的消息不会因清除记忆而被修改。
+            <p className="mt-3 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-muted-foreground/85">
+              <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                Memory 由系统在回答提交后使用轻量模型维护：profile.md 保存稳定背景、长期目标、稳定偏好与知识基础；
+                progress.md 保存当前进度、近期计划与待解决问题。清除记忆只会清空对应文件，历史对话正文不会因此被删除，后续对话仍可能重新沉淀新的记忆。
+              </span>
             </p>
 
             <ConfirmDialog
@@ -408,9 +323,9 @@ function MemoryWorkspace() {
                 <>
                   <p>
                     将清空 <span className="font-mono text-[11.5px]">memory/{active.fileName}</span>{" "}
-                    的全部内容，后续对话中 GrowAgent 不再使用这份记忆中的信息。
+                    的全部内容，另一份记忆文件不受影响。后续对话中 GrowAgent 不再使用这份记忆中的信息。
                   </p>
-                  <p>历史会话中已保存的旧消息不会被删除；之后的新对话仍可能使系统重新沉淀新的记忆。</p>
+                  <p>历史会话中已保存的对话正文不会被删除；之后的新对话仍可能使系统重新沉淀新的记忆。</p>
                   <p className="text-destructive/90">清除后可以在下一次编辑中手动恢复，但无法自动还原。</p>
                 </>
               }

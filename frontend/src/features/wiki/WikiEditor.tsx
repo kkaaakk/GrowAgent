@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Eye, FilePenLine, RefreshCw, Save } from "lucide-react";
+import { ArrowLeft, Eye, FilePenLine, RefreshCw, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,42 +24,74 @@ export interface WikiEditorProps {
   onSaved: (path: string) => void;
 }
 
+function splitTags(value: string): string[] {
+  return value
+    .split(/[,，、]/)
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
 export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
   const queryClient = useQueryClient();
   const isCreate = mode === "create";
 
-  const [title, setTitle] = useState(isCreate ? "" : (page?.metadata.title ?? ""));
-  const [path, setPath] = useState("");
-  const [pathTouched, setPathTouched] = useState(false);
-  const [summary, setSummary] = useState("");
-  const [tagsInput, setTagsInput] = useState("");
-  const [body, setBody] = useState(
-    isCreate ? "" : stripFrontMatter(page?.content ?? ""),
-  );
+  const initial = useMemo(() => {
+    if (isCreate) {
+      return { title: "", path: "", summary: "", tags: "", body: "" };
+    }
+    return {
+      title: page?.metadata.title ?? "",
+      path: page?.path ?? "",
+      summary: page?.metadata.summary ?? "",
+      tags: (page?.metadata.tags ?? []).join(", "),
+      body: stripFrontMatter(page?.content ?? ""),
+    };
+  }, [isCreate, page?.content, page?.metadata, page?.path]);
+
+  const [title, setTitle] = useState(initial.title);
+  const [path, setPath] = useState(initial.path);
+  const [pathTouched, setPathTouched] = useState(!isCreate);
+  const [summary, setSummary] = useState(initial.summary);
+  const [tagsInput, setTagsInput] = useState(initial.tags);
+  const [body, setBody] = useState(initial.body);
+  const [baseline, setBaseline] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ message: string; conflict?: boolean } | null>(null);
-  const [initialSnapshot] = useState(() => ({
-    title: isCreate ? "" : (page?.metadata.title ?? ""),
-    body: isCreate ? "" : stripFrontMatter(page?.content ?? ""),
-  }));
 
   useEffect(() => {
-    if (!isCreate && page) {
-      setBody(stripFrontMatter(page.content));
-    }
-    // Only reset the draft when the server version changes.
+    if (isCreate || page?.version === undefined) return;
+    const next = {
+      title: page.metadata.title ?? "",
+      path: page.path,
+      summary: page.metadata.summary ?? "",
+      tags: (page.metadata.tags ?? []).join(", "),
+      body: stripFrontMatter(page.content ?? ""),
+    };
+    setTitle(next.title);
+    setPath(next.path);
+    setSummary(next.summary);
+    setTagsInput(next.tags);
+    setBody(next.body);
+    setBaseline(next);
+    // Reset only when the server version changes (e.g. conflict reload).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCreate, page?.version]);
 
   const dirty = useMemo(() => {
-    if (isCreate) return Boolean(title.trim() || body.trim() || path.trim() || summary.trim() || tagsInput.trim());
-    return body !== initialSnapshot.body;
-  }, [body, initialSnapshot.body, isCreate, path, summary, tagsInput, title]);
+    if (isCreate) {
+      return Boolean(title.trim() || body.trim() || path.trim() || summary.trim() || tagsInput.trim());
+    }
+    return (
+      title.trim() !== baseline.title.trim() ||
+      summary.trim() !== baseline.summary.trim() ||
+      tagsInput.trim() !== baseline.tags.trim() ||
+      body !== baseline.body
+    );
+  }, [baseline, body, isCreate, path, summary, tagsInput, title]);
 
   const normalizedPath = normalizeWikiPath(path);
-  const pathError = !isCreate
-    ? null
-    : !normalizedPath
+  const pathError = isCreate
+    ? !normalizedPath
       ? "请填写条目路径"
       : normalizedPath === "index.md"
         ? "index.md 由程序维护，不能作为条目路径"
@@ -67,9 +99,10 @@ export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
           ? "路径必须以 .md 结尾"
           : normalizedPath.includes("..") || normalizedPath.includes("\\") || normalizedPath.startsWith("/")
             ? "请使用 wiki/ 下的相对路径，不能包含 .. 或反斜杠"
-            : null;
+            : null
+    : null;
 
-  const titleError = isCreate && !title.trim() ? "请填写条目标题" : null;
+  const titleError = !title.trim() ? "请填写条目标题" : null;
   const bodyError = !body.trim() ? "正文不能为空" : null;
   const canSave = !saving && !pathError && !titleError && !bodyError;
 
@@ -78,20 +111,20 @@ export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
     setSaving(true);
     setError(null);
     try {
+      const content = buildPageContent({
+        title: title.trim(),
+        summary: summary.trim(),
+        tags: splitTags(tagsInput),
+        body,
+      });
       if (isCreate) {
-        const content = buildPageContent({
-          title: title.trim(),
-          summary: summary.trim(),
-          tags: tagsInput.split(/[,，、]/).map((tag) => tag.trim()).filter(Boolean),
-          body,
-        });
         const result = await saveWikiPage(normalizedPath, { content });
         await queryClient.invalidateQueries({ queryKey: ["wiki-pages"] });
         toast.success("已创建知识条目");
         onSaved(result.path);
       } else if (page) {
         const result = await saveWikiPage(page.path, {
-          content: body,
+          content,
           expectedVersion: page.version,
         });
         await queryClient.invalidateQueries({ queryKey: ["wiki-pages"] });
@@ -142,8 +175,8 @@ export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
           </div>
         </div>
 
-        {isCreate ? (
-          <div className="space-y-2.5">
+        <div className="space-y-2.5">
+          <div className={cn("grid gap-2.5", isCreate && "sm:grid-cols-2")}>
             <div>
               <label htmlFor="wiki-title" className="mb-1 block text-[12px] font-medium text-foreground">
                 标题 <span className="text-destructive">*</span>
@@ -154,17 +187,19 @@ export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
                 onChange={(event) => {
                   const value = event.target.value;
                   setTitle(value);
-                  if (!pathTouched) setPath(value.trim() ? suggestWikiPath(value) : "");
+                  if (isCreate && !pathTouched) {
+                    setPath(value.trim() ? suggestWikiPath(value) : "");
+                  }
                 }}
                 placeholder="例如：PulseFlow 幂等设计总结"
                 maxLength={200}
-                autoFocus
+                autoFocus={isCreate}
               />
               {titleError && title.length === 0 && (
                 <p className="mt-1 text-[11.5px] text-muted-foreground/80">{titleError}（填写后可保存）</p>
               )}
             </div>
-            <div className="grid gap-2.5 sm:grid-cols-2">
+            {isCreate ? (
               <div>
                 <label htmlFor="wiki-path" className="mb-1 block text-[12px] font-medium text-foreground">
                   条目路径 <span className="text-destructive">*</span>
@@ -185,18 +220,13 @@ export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
                 </div>
                 {path && pathError && <p className="mt-1 text-[11.5px] text-destructive">{pathError}</p>}
               </div>
-              <div>
-                <label htmlFor="wiki-tags" className="mb-1 block text-[12px] font-medium text-foreground">
-                  标签（可选，逗号分隔）
-                </label>
-                <Input
-                  id="wiki-tags"
-                  value={tagsInput}
-                  onChange={(event) => setTagsInput(event.target.value)}
-                  placeholder="学习笔记, 概率论"
-                />
-              </div>
-            </div>
+            ) : (
+              <p className="self-end break-all pb-1.5 font-mono text-[11.5px] text-muted-foreground">
+                wiki/{page?.path}
+              </p>
+            )}
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-[1fr_220px]">
             <div>
               <label htmlFor="wiki-summary" className="mb-1 block text-[12px] font-medium text-foreground">
                 摘要（可选）
@@ -209,20 +239,24 @@ export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
                 maxLength={600}
               />
             </div>
+            <div>
+              <label htmlFor="wiki-tags" className="mb-1 block text-[12px] font-medium text-foreground">
+                标签（可选，逗号分隔）
+              </label>
+              <Input
+                id="wiki-tags"
+                value={tagsInput}
+                onChange={(event) => setTagsInput(event.target.value)}
+                placeholder="学习笔记, 概率论"
+              />
+            </div>
           </div>
-        ) : (
-          <div className="min-w-0">
-            <h2 className="truncate text-[18px] font-semibold tracking-tight text-foreground">
-              {page?.metadata.title || "编辑条目"}
-            </h2>
-            <p className="mt-1 break-all font-mono text-[11.5px] text-muted-foreground">
-              wiki/{page?.path}
+          {!isCreate && (
+            <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+              保存时由后端写入更新时间并保留创建时间、来源记录与来源校验；正文与元数据一并提交，需携带当前版本号避免覆盖他人更新。
             </p>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-              这里编辑的是 Markdown 正文；保存时后端会保留原有标题、摘要、标签、来源与创建时间，仅更新正文、更新时间与版本。
-            </p>
-          </div>
-        )}
+          )}
+        </div>
 
         {error && (
           <div className="mt-3">
@@ -237,7 +271,7 @@ export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
                     await queryClient.invalidateQueries({ queryKey: ["wiki-page", page.path] });
                     await queryClient.refetchQueries({ queryKey: ["wiki-page", page.path] });
                   }
-                  onCancel();
+                  setError(null);
                 }}
               >
                 <RefreshCw className="h-3 w-3" />
@@ -289,14 +323,6 @@ export function WikiEditor({ mode, page, onCancel, onSaved }: WikiEditorProps) {
           </div>
         </div>
       </div>
-
-      {!isCreate && page?.next_offset != null && (
-        <div className="flex items-center gap-2 border-t border-amber-200/70 bg-amber-50/60 px-6 py-2 text-[12px] text-amber-900">
-          <AlertTriangle className="h-3.5 w-3.5" />
-          当前页面超过单次读取上限，编辑已受限。
-        </div>
-      )}
     </div>
   );
 }
-

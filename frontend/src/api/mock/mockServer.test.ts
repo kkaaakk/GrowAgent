@@ -70,6 +70,23 @@ describe("mock server REST behaviours (dev-only)", () => {
     expect(indexWrite.status).toBe(422);
   });
 
+  it("returns server-side session titles, supports rename and capabilities", async () => {
+    const list = (await (await mockFetch("/sessions")).json()) as { session_id: string; title: string }[];
+    expect(list.every((item) => typeof item.title === "string" && item.title.length > 0)).toBe(true);
+    const created = await jsonRequest("/sessions", "POST");
+    const session = (await created.json()) as { session_id: string; title: string };
+    expect(session.title).toBe("");
+    const renamed = await jsonRequest(`/sessions/${session.session_id}`, "PATCH", { title: "新标题" });
+    expect(renamed.status).toBe(200);
+    expect(((await renamed.json()) as { title: string }).title).toBe("新标题");
+    const empty = await jsonRequest(`/sessions/${session.session_id}`, "PATCH", { title: " " });
+    expect(empty.status).toBe(422);
+    const caps = (await (await mockFetch("/capabilities")).json()) as {
+      retrieval: { personal: boolean; web: boolean };
+    };
+    expect(caps.retrieval).toEqual({ personal: true, web: true });
+  });
+
   it("supports memory read, edit with optimistic version and clear (proposed contract)", async () => {
     const files = (await (await mockFetch("/memory/files")).json()) as {
       items: { name: string; content: string; version: string }[];
@@ -98,6 +115,10 @@ describe("mock server REST behaviours (dev-only)", () => {
     expect(cleared.status).toBe(200);
     const clearedFile = (await cleared.json()) as { content: string };
     expect(clearedFile.content).toBe("");
+    const filesAfter = (await (await mockFetch("/memory/files")).json()) as {
+      items: { name: string; content: string }[];
+    };
+    expect(filesAfter.items.find((item) => item.name === "progress")?.content).toContain("当前进度");
   });
 
   it("handles document upload, duplicate, reprocess failure and delete", async () => {

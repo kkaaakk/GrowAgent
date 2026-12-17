@@ -17,21 +17,15 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Switch, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/primitives";
-import { ConfirmDialog, EmptyState, ErrorState, PageLoading, Spinner } from "@/components/shared/StateViews";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/primitives";
+import { ConfirmDialog, EmptyState, ErrorState, PageLoading } from "@/components/shared/StateViews";
 import { MarkdownContent } from "@/components/shared/MarkdownContent";
 import { ApiError, errorMessage } from "@/lib/errors";
 import { stripFrontMatter } from "@/lib/markdown";
 import { cn, formatDate, formatDateTime, formatRelativeTime } from "@/lib/utils";
 import { useUiStore } from "@/stores/uiStore";
 import type { WikiPageSummary } from "@/types/api";
-import {
-  deleteWikiPage,
-  getWikiSettings,
-  listWikiPages,
-  readWikiPage,
-  updateWikiSettings,
-} from "./api";
+import { deleteWikiPage, listWikiPages, readWikiPage } from "./api";
 import { WikiEditor } from "./WikiEditor";
 
 export function WikiPage() {
@@ -49,11 +43,6 @@ export function WikiPage() {
     queryFn: listWikiPages,
     staleTime: 5_000,
     refetchOnWindowFocus: true,
-  });
-  const settingsQuery = useQuery({
-    queryKey: ["wiki-settings"],
-    queryFn: getWikiSettings,
-    staleTime: 10_000,
   });
   const pageQuery = useQuery({
     queryKey: ["wiki-page", path],
@@ -73,15 +62,6 @@ export function WikiPage() {
       [item.title, item.summary, item.path, ...item.tags].join(" ").toLowerCase().includes(q),
     );
   }, [pages, searchInput]);
-
-  const settingsMutation = useMutation({
-    mutationFn: (autoSave: boolean) => updateWikiSettings(autoSave),
-    onSuccess: (data) => {
-      queryClient.setQueryData(["wiki-settings"], data);
-      toast.success(data.wiki_auto_save ? "已开启 Wiki 自动沉淀" : "已关闭 Wiki 自动沉淀");
-    },
-    onError: (error) => toast.error(`更新自动沉淀设置失败：${errorMessage(error)}`),
-  });
 
   const deleteMutation = useMutation({
     mutationFn: (input: { path: string; version: string }) => deleteWikiPage(input.path, input.version),
@@ -105,8 +85,7 @@ export function WikiPage() {
   const goNew = () => setSearchParams({ new: "1" });
 
   const page = pageQuery.data;
-  const truncated = page?.next_offset != null;
-  const isEditing = Boolean(path) && wantEdit && !isNew && Boolean(page) && !truncated;
+  const isEditing = Boolean(path) && wantEdit && !isNew && Boolean(page);
 
   let rightContent: React.ReactNode;
   if (isNew) {
@@ -154,24 +133,17 @@ export function WikiPage() {
                 <div className="flex items-center gap-1">
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={truncated}
-                          onClick={() => goEdit(page.path)}
-                          title={truncated ? "页面超过接口单次读取上限，暂不可编辑" : "编辑正文"}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          编辑
-                        </Button>
-                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => goEdit(page.path)}
+                        title="编辑标题、摘要、标签与 Markdown 正文"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        编辑
+                      </Button>
                     </TooltipTrigger>
-                    <TooltipContent>
-                      {truncated
-                        ? "当前接口最多返回 6000 字符，为避免保存时截断内容，已禁用编辑"
-                        : "编辑 Markdown 正文并实时预览"}
-                    </TooltipContent>
+                    <TooltipContent>编辑标题、摘要、标签与 Markdown 正文并实时预览</TooltipContent>
                   </Tooltip>
                   <Button
                     variant="outline"
@@ -236,15 +208,6 @@ export function WikiPage() {
                 <p className="mt-3 rounded-lg bg-secondary/50 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
                   {page.metadata.summary}
                 </p>
-              )}
-
-              {truncated && (
-                <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200/70 bg-amber-50/60 px-3 py-2.5 text-[12px] leading-relaxed text-amber-900">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <p>
-                    当前后端 GET /wiki/pages/{"{path}"} 默认最多返回 {page.total_chars ?? "6000"} 字符中的 6000 字符（next_offset 不为空），以下为截断内容，且已禁用编辑以避免保存时丢失后半部分。待后端支持分页读取后恢复完整阅读与编辑。
-                  </p>
-                </div>
               )}
 
               <div className="my-5 h-px bg-border/80" />
@@ -320,32 +283,6 @@ export function WikiPage() {
             <Plus className="h-3.5 w-3.5" />
             新建条目
           </Button>
-          <div className="flex items-center justify-between gap-2 rounded-md bg-secondary/45 px-2.5 py-1.5">
-            <div className="min-w-0">
-              <p className="text-[12px] font-medium text-foreground">自动沉淀</p>
-              <p className="text-[10.5px] text-muted-foreground">
-                允许 Agent 在对话中写入 Wiki
-              </p>
-            </div>
-            {settingsQuery.isLoading ? (
-              <Spinner className="h-3.5 w-3.5 text-muted-foreground" />
-            ) : settingsQuery.isError ? (
-              <button
-                type="button"
-                className="text-[11px] text-primary hover:underline"
-                onClick={() => void settingsQuery.refetch()}
-              >
-                重试
-              </button>
-            ) : (
-              <Switch
-                checked={settingsQuery.data?.wiki_auto_save ?? true}
-                disabled={settingsMutation.isPending}
-                onCheckedChange={(checked) => settingsMutation.mutate(checked)}
-                aria-label="自动沉淀"
-              />
-            )}
-          </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -405,7 +342,7 @@ export function WikiPage() {
         </div>
 
         <div className="shrink-0 border-t border-border/60 px-4 py-2.5 text-[10.5px] leading-relaxed text-muted-foreground/80">
-          页面保存在工作空间 wiki/ 目录，元数据与索引由程序维护。
+          页面保存在工作空间 wiki/ 目录，元数据与索引由程序维护。自动沉淀开关见「设置」。
         </div>
       </div>
 

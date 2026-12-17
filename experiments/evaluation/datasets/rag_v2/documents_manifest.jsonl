@@ -1,0 +1,40 @@
+{"user_id": "alice", "path": "alice/机器学习课程笔记.md", "title": "机器学习课程笔记", "file_type": "md", "sha256": "504a460b7fbb6494c9266eea2ee099a7c506421129d494eb9459e3eca4b4afa8", "bytes": 481, "split": "legacy"}
+{"user_id": "alice", "path": "alice/概率论复习提纲.txt", "title": "概率论复习提纲", "file_type": "txt", "sha256": "c7fd91315046e039e6e0e96b8f865e4a8e5e53660447c80dcd8966f356726aba", "bytes": 379, "split": "legacy"}
+{"user_id": "alice", "path": "alice/数据分析实习简历.pdf", "title": "数据分析实习简历", "file_type": "pdf", "sha256": "e7cd1ddcf8c6f8e0de338d87d73caf15b75842ae5709b0e0f863359c8841126c", "bytes": 2156, "split": "legacy"}
+{"user_id": "alice", "path": "alice/PulseFlow项目设计.md", "title": "PulseFlow 核心设计", "file_type": "md", "sha256": "ab4bc8ab7e206e01dfcc09f6253859284735d6ef308703c609902e514659377f", "bytes": 490, "split": "legacy"}
+{"user_id": "alice", "path": "alice/Agent项目设计.md", "title": "学习助手 Agent 项目设计", "file_type": "md", "sha256": "203474cb5bee19627175bda7accf25db8f4431fc502df073071049bec0c4e913", "bytes": 526, "split": "legacy"}
+{"user_id": "alice", "path": "alice/缓存一致性学习总结.md", "title": "缓存一致性学习总结", "file_type": "md", "sha256": "a35d2d68b1fe40d6a13d0ff906f610bcb8ced4155f473f1400f198bae5d173e1", "bytes": 423, "split": "legacy"}
+{"user_id": "alice", "path": "alice/面试题整理.md", "title": "后端面试题整理", "file_type": "md", "sha256": "76c0ba307bca4ebe0e5efb1361a8fbfc6b7f01f43623163a54119b41fc3d59fa", "bytes": 424, "split": "legacy"}
+{"user_id": "alice", "path": "alice/数据仓库课件.pdf", "title": "数据仓库课件", "file_type": "pdf", "sha256": "fd6a102bde1f3484c5c5118e7967c59ea02d6eaf92d5e1be535e30007e2d280f", "bytes": 2374, "split": "legacy"}
+{"user_id": "alice", "path": "alice/系统设计课程讲义.pptx", "title": "系统设计课程讲义", "file_type": "pptx", "sha256": "3d783c9446298376dff1b968d9e425b2665b8a2af6615042138ee1d76d393856", "bytes": 31190, "split": "legacy"}
+{"user_id": "alice", "path": "alice/手写面试笔记.png", "title": "手写面试笔记", "file_type": "png", "sha256": "0cb584ebf2176949ad6ea310e3bd6940fe5d19eabbed24b5c7066b450a6b58a2", "bytes": 53939, "split": "legacy"}
+{"user_id": "alice", "path": "alice/模拟笔试题.docx", "title": "模拟笔试题", "file_type": "docx", "sha256": "e967a7a55efc0bdf70dbdf2994763384041194a397d7fe38a2dba8fe92b00ac2", "bytes": 36841, "split": "legacy"}
+{"user_id": "alice", "path": "alice/学习计划.txt", "title": "学习计划", "file_type": "txt", "sha256": "b566170292bfab9267470bd8af8922be3c3adf19b94deaf01e8f2b1e438483c0", "bytes": 218, "split": "legacy"}
+{"user_id": "bob", "path": "bob/产品经理求职笔记.md", "title": "产品经理求职笔记", "file_type": "md", "sha256": "45122164fea461a9e4614221303fb80c78b9e837421c5d739a0c68017cecb1be", "bytes": 340, "split": "legacy"}
+{"user_id": "bob", "path": "bob/模拟简历_产品实习.pdf", "title": "模拟简历_产品实习", "file_type": "pdf", "sha256": "31b663a22433564b8fbd2b5fc8adb6708b8965fe8ba1a299fd2a9b0e3612ea19", "bytes": 1998, "split": "legacy"}
+{"user_id": "bob", "path": "bob/用户增长项目复盘.md", "title": "用户增长项目复盘", "file_type": "md", "sha256": "13b07225d37827790fae750250aa9013133a7066a715067f6bcdfa9c3258e5aa", "bytes": 421, "split": "legacy"}
+{"user_id": "bob", "path": "bob/数据分析课程作业.docx", "title": "数据分析课程作业", "file_type": "docx", "sha256": "9d89c288e367c3e27b8da8193891323cd70edd3559346467ec8dc84b5e48f76c", "bytes": 36845, "split": "legacy"}
+{"user_id": "bob", "path": "bob/面试复盘.txt", "title": "面试复盘", "file_type": "txt", "sha256": "f53a046e43e98f9a1584b17545773b7f7c217d4288ef940671b5265051ab830b", "bytes": 275, "split": "legacy"}
+{"user_id": "bob", "path": "bob/项目架构图.png", "title": "项目架构图", "file_type": "png", "sha256": "f8312c2149a09383275ef182b4ce6235e72513a1f5b62c3f0f0357146781292f", "bytes": 36558, "split": "legacy"}
+{"user_id": "alice", "path": "alice/网关限流配置说明.md", "title": "网关限流配置说明", "file_type": "md", "sha256": "1826a1659ca319bda50137494f4fcf5b50b6bfa3c45592c42643ea62cdc45b94", "bytes": 420, "split": "v2"}
+{"user_id": "alice", "path": "alice/模型推理服务性能报告.md", "title": "模型推理服务性能报告", "file_type": "md", "sha256": "668802445574cf0c7e6e6827189428697cfd197207dfd6a5ebd9b20e4f9fd0e2", "bytes": 389, "split": "v2"}
+{"user_id": "alice", "path": "alice/项目A架构方案_v1.md", "title": "项目A架构方案 v1", "file_type": "md", "sha256": "f9fafd87dc9785e727f1dc94c1866bc76aab1ae07887c610307f3fc65477a5b8", "bytes": 224, "split": "v2"}
+{"user_id": "alice", "path": "alice/项目A架构方案_v2.md", "title": "项目A架构方案 v2", "file_type": "md", "sha256": "5faa022543b68a5a207f46f2d4f64f12ad4ecbffa3da53149f8fb18966a89dfb", "bytes": 309, "split": "v2"}
+{"user_id": "alice", "path": "alice/A-B实验复盘.md", "title": "A/B 实验复盘", "file_type": "md", "sha256": "7dea888b25ddf55781cbb8581998e6db9ce87ac13924663be6629c5e90011cdf", "bytes": 401, "split": "v2"}
+{"user_id": "alice", "path": "alice/数据库优化记录.pdf", "title": "数据库优化记录", "file_type": "pdf", "sha256": "13846fd70ab8d3d6a6a62aee6f53bf75fcf704b53f96d8673aaa1d7c6396981c", "bytes": 1933, "split": "v2"}
+{"user_id": "alice", "path": "alice/分布式锁学习笔记.txt", "title": "分布式锁学习笔记", "file_type": "txt", "sha256": "08dda0c65f408e836a1aa2afd0f4ad80c7ffcf5b29c86dede3c323769f6bdae6", "bytes": 377, "split": "v2"}
+{"user_id": "alice", "path": "alice/限流算法对比笔记.md", "title": "限流算法对比笔记", "file_type": "md", "sha256": "5979d50e4ed617bf04b7d7103ff8b1845a1cdb60a864f953e34e32221ff526ae", "bytes": 369, "split": "v2"}
+{"user_id": "bob", "path": "bob/优惠券系统方案_v1.md", "title": "优惠券系统方案 v1", "file_type": "md", "sha256": "3fff5631b2606db6d2892449b8a407d247ac5bddfbe5a84e093ffb3cc3fe12a0", "bytes": 219, "split": "v2"}
+{"user_id": "bob", "path": "bob/优惠券系统方案_v2.md", "title": "优惠券系统方案 v2", "file_type": "md", "sha256": "a27fb421b4ca353905cd4a0f5453b1091a5ed648e493971d4e98a8cdbd04567e", "bytes": 340, "split": "v2"}
+{"user_id": "bob", "path": "bob/用户增长实验记录.md", "title": "用户增长实验记录", "file_type": "md", "sha256": "78e50a3d912f1f0a9492b9ffca298ed45245babc2b9c31a4e4bd3d9539997420", "bytes": 382, "split": "v2"}
+{"user_id": "bob", "path": "bob/竞品分析报告.md", "title": "竞品分析报告", "file_type": "md", "sha256": "efd55535543e556ecca1a22040710e47e3c4889e3b62104cf46d2256d2ec7526", "bytes": 282, "split": "v2"}
+{"user_id": "bob", "path": "bob/面试复盘_二面.txt", "title": "面试复盘（二面）", "file_type": "txt", "sha256": "282018aa972452d7f9ad0150861c0b0b37305b87dfd8effc26d8ae471b8bd469", "bytes": 336, "split": "v2"}
+{"user_id": "bob", "path": "bob/需求评审笔记.docx", "title": "需求评审笔记", "file_type": "docx", "sha256": "5427aee985576121bf13389e1ffc0e9f70c60ad7c2c06253aa30dbad3e98c264", "bytes": 36863, "split": "v2"}
+{"user_id": "carol", "path": "carol/前端性能优化笔记.md", "title": "前端性能优化笔记", "file_type": "md", "sha256": "34d84b659486f349f430a3d4dcd359f8b6d405c13cca250c3db1ca101483ce19", "bytes": 287, "split": "v2"}
+{"user_id": "carol", "path": "carol/React项目复盘.md", "title": "React 项目复盘", "file_type": "md", "sha256": "fafe9381724a70b8aadb7c3143fa3f28186de4ecec3ca6d5b96299ebf9c50218", "bytes": 305, "split": "v2"}
+{"user_id": "carol", "path": "carol/算法刷题计划.txt", "title": "算法刷题计划", "file_type": "txt", "sha256": "41ce772ca96391da75da832b14994b596d2c91630b22797c3c90e87a97452765", "bytes": 180, "split": "v2"}
+{"user_id": "carol", "path": "carol/简历_前端实习.md", "title": "前端开发实习简历", "file_type": "md", "sha256": "d5b01989cc72040dd60b4f1298bb0488a7473fc8daaf79ea8f87460558c30eed", "bytes": 344, "split": "v2"}
+{"user_id": "carol", "path": "carol/实习项目设计_v1.md", "title": "实习项目设计 v1", "file_type": "md", "sha256": "003c47bd3988893e2f360922fccfd28f8cf724e56bae1828f9bc76a1b545727a", "bytes": 221, "split": "v2"}
+{"user_id": "carol", "path": "carol/实习项目设计_v2.md", "title": "实习项目设计 v2", "file_type": "md", "sha256": "2a86c29f21136e145ea57df45224ff5a0fb64970e9d5b5df2a7b62cb0e272819", "bytes": 255, "split": "v2"}
+{"user_id": "carol", "path": "carol/手写面试笔记.png", "title": "手写面试笔记（前端）", "file_type": "png", "sha256": "5ecc93248bed4dc860c95558180591c685f2c1f4fe9c93f65f36f9ba0d382c3d", "bytes": 62237, "split": "v2"}
+{"user_id": "carol", "path": "carol/性能测试报告.pdf", "title": "性能测试报告", "file_type": "pdf", "sha256": "283a9ded6a3f0629528f07274f4be1e8f79758aedbd27acc82d1d9a4be50b1e8", "bytes": 1855, "split": "v2"}

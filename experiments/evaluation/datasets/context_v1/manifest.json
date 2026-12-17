@@ -1,0 +1,41 @@
+{
+  "name": "context-v1",
+  "version": "context-v1",
+  "description": "4 frozen 16-round histories with 5 questions each (early/decided/corrected/mid/recent) and 4 L1 long-evidence tasks over 3 documents.",
+  "frozen": true,
+  "records": "l1_tasks.jsonl",
+  "created_at": "2026-12-17T13:20:08+08:00",
+  "sessions": 4,
+  "questions_per_session": 5,
+  "l1_tasks": 4,
+  "session_file": "session_histories.json",
+  "fingerprint": "0970b9dce88c5576a98818736609500372f2e1724ef8f23af2e58524cbe94f21",
+  "files": [
+    {
+      "path": "l1_documents/long/任务调度长文档.txt",
+      "sha256": "b00cae0014474817bda6042cd909fdb26475a211da25a69c1190ca8a6c070092",
+      "bytes": 3678
+    },
+    {
+      "path": "l1_documents/long/分布式缓存设计文档.md",
+      "sha256": "2000072097da62a36b03f142f118f2abd19acddae53b51e5808ceb5fb1d20b4e",
+      "bytes": 3906
+    },
+    {
+      "path": "l1_documents/long/检索服务长文档.md",
+      "sha256": "cb62b372eecd1d7836c5d6a29498e74cd0c162f011b3222864f006aa7bb33685",
+      "bytes": 3385
+    },
+    {
+      "path": "l1_tasks.jsonl",
+      "sha256": "dffd1962db20eb901cfcfff43a9dbcc46273ca7a9037ba7bdc166d618bb77947",
+      "bytes": 1954
+    },
+    {
+      "path": "session_histories.json",
+      "sha256": "42af1a55de70a0364843b1d79575de23bdbf65c2545f824113a59565ac686b10",
+      "bytes": 64129
+    }
+  ],
+  "file_count": 5
+}

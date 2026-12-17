@@ -1,0 +1,94 @@
+{
+  "experiment_id": "phase04-context-l1_inline-20261217T132614",
+  "module": "context",
+  "sub_experiment": "l1_externalization",
+  "strategy": "l1_inline",
+  "strategy_definition": "D",
+  "dataset_name": "context-v1",
+  "dataset_version": "context-v1",
+  "dataset_fingerprint": "0970b9dce88c5576a98818736609500372f2e1724ef8f23af2e58524cbe94f21",
+  "model_id": "qwen-plus",
+  "router_model": "qwen-flash",
+  "git_commit": "88a8ccd8ae679cf6597186502216dab1528c874d",
+  "started_at": "2026-12-17T13:26:14+08:00",
+  "finished_at": "2026-12-17T13:28:14+08:00",
+  "price_table": {
+    "qwen-plus": {
+      "input": 0.8,
+      "output": 2.0
+    },
+    "qwen-flash": {
+      "input": 0.15,
+      "output": 1.5
+    }
+  },
+  "price_note": "CNY per million tokens, DashScope 2026-12-16 Beijing non-thinking; qwen-plus input 0.8/output 2.0, qwen-flash input 0.15/output 1.5; cached tokens recorded separately and costed at full input price.",
+  "config": {
+    "database_url": "postgresql+psycopg://por:por-local-dev@127.0.0.1:55493/grow_phase04_context",
+    "workspace": "C:\\codex_workspace\\Public Opinion Research V2\\.tmp\\phase04\\context\\l1_inline\\workspace",
+    "user": "ctx_l1_inline3",
+    "l1_enabled": false,
+    "evidence_preview_chars": 360,
+    "memory_enabled": false,
+    "rag_enabled": true,
+    "forced_route": "learning",
+    "limit": null
+  },
+  "documents": [
+    {
+      "path": "long/任务调度长文档.txt",
+      "title": "任务调度长文档",
+      "document_id": "b25a4d4de89c485f9da6c61fdb1fd57c",
+      "status": "ready",
+      "chunks": 3,
+      "duplicate": false
+    },
+    {
+      "path": "long/分布式缓存设计文档.md",
+      "title": "分布式缓存设计文档",
+      "document_id": "0e0032b9b76b427bb1c5282cbda0136a",
+      "status": "ready",
+      "chunks": 3,
+      "duplicate": false
+    },
+    {
+      "path": "long/检索服务长文档.md",
+      "title": "检索服务长文档",
+      "document_id": "f3a826d14f1f416f9cbbfa5f6fa25899",
+      "status": "ready",
+      "chunks": 3,
+      "duplicate": false
+    }
+  ],
+  "runs": 4,
+  "summary": {
+    "runs": 4,
+    "completed": 4,
+    "single_model_input_tokens_mean": 6722.75,
+    "peak_context_tokens_mean": 6722.75,
+    "peak_context_tokens_max": 10890,
+    "cumulative_input_tokens": 53728,
+    "cumulative_output_tokens": 1791,
+    "cumulative_total_tokens": 55519,
+    "summary_extra_tokens": 0,
+    "final_qa_accuracy": 1.0,
+    "evidence_reread_attempt_rate": 0.25,
+    "evidence_reread_success_rate": 1.0,
+    "extra_tool_calls_mean": 0.25,
+    "tool_calls_mean": 1.75,
+    "latency_response_ms": {
+      "mean": 11966.25,
+      "p50": 12853.0,
+      "p95": 18822.0,
+      "count": 4
+    },
+    "latency_full_ms": {
+      "mean": 11966.25,
+      "p50": 12853.0,
+      "p95": 18822.0,
+      "count": 4
+    },
+    "cost_cny": 0.046564,
+    "document_retrieval_gold_hit_rate": 1.0
+  }
+}

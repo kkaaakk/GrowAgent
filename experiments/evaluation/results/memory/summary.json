@@ -1,0 +1,72 @@
+{
+  "core_groups": [
+    "A1",
+    "E",
+    "F"
+  ],
+  "precision": {
+    "A1": 0.711,
+    "E": 0.95,
+    "F": 0.9851
+  },
+  "downstream_pass": {
+    "A1": 12,
+    "E": 18,
+    "F": 25
+  },
+  "cumulative_tokens": {
+    "A1": 864702,
+    "E": 4769,
+    "F": 147887
+  },
+  "cost_actual_cny": {
+    "A1": 0.21,
+    "E": 0.005,
+    "F": 0.0634
+  },
+  "derived": {
+    "f_vs_a1_token_reduction_rate": 0.829,
+    "f_vs_a1_update_token_reduction_rate": 0.842,
+    "f_vs_a1_cost_reduction_rate": 0.6981,
+    "f_vs_e_token_multiple": 31.01,
+    "f_vs_e_cost_multiple": 12.68,
+    "f_vs_e_precision_delta": 0.0351,
+    "f_vs_a1_downstream_delta": 13,
+    "f_vs_e_downstream_delta": 7,
+    "update_correct_rate": {
+      "A1": 0.2,
+      "E": 0.05,
+      "F": 0.85
+    },
+    "artifact_checks": {
+      "cumulative_tokens": [
+        147887,
+        147887
+      ],
+      "update_tokens": [
+        135664,
+        135664
+      ],
+      "answer_tokens": [
+        12223,
+        12223
+      ],
+      "write_precision": [
+        0.9851,
+        0.9851
+      ],
+      "downstream_pass": [
+        25,
+        25
+      ],
+      "old_only": [
+        1,
+        1
+      ],
+      "both": [
+        2,
+        2
+      ]
+    }
+  }
+}

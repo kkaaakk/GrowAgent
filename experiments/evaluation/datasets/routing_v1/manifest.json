@@ -1,0 +1,75 @@
+{
+  "name": "routing-v1",
+  "version": "routing-v1",
+  "description": "20 frozen routing tasks: 6 learning, 6 career, 4 composite, 4 context/ambiguous; 4 synthetic fixture documents.",
+  "frozen": true,
+  "records": "tasks.jsonl",
+  "created_at": "2026-12-17T11:27:18+08:00",
+  "fixtures": [
+    {
+      "user_id": "alice",
+      "path": "alice/机器学习课程笔记.md",
+      "title": "机器学习课程笔记",
+      "file_type": "md",
+      "sha256": "ef71f1f5a5f26d52caf13d9fb51e930eec58ae039aaf168775089a795bccb606",
+      "bytes": 468
+    },
+    {
+      "user_id": "alice",
+      "path": "alice/PulseFlow项目设计.md",
+      "title": "PulseFlow 核心设计",
+      "file_type": "md",
+      "sha256": "d8540a5d8da364303f557aab26770ff2c20b8bfaca16c1a1e7087a2419a3aad5",
+      "bytes": 473
+    },
+    {
+      "user_id": "alice",
+      "path": "alice/数据分析实习简历.pdf",
+      "title": "数据分析实习简历",
+      "file_type": "pdf",
+      "sha256": "e7cd1ddcf8c6f8e0de338d87d73caf15b75842ae5709b0e0f863359c8841126c",
+      "bytes": 2156
+    },
+    {
+      "user_id": "alice",
+      "path": "alice/学习计划.txt",
+      "title": "学习计划",
+      "file_type": "txt",
+      "sha256": "2ed1c2906d3c4ff095ed59ce0e7e2d22ef73cde98292a9a1d384499fdd81b9b5",
+      "bytes": 212
+    }
+  ],
+  "task_count": 20,
+  "users": [
+    "alice"
+  ],
+  "fingerprint": "32e4989252a9821260c88c523849b305a46d7069e5943c2221712fde8193546a",
+  "files": [
+    {
+      "path": "documents/alice/PulseFlow项目设计.md",
+      "sha256": "d8540a5d8da364303f557aab26770ff2c20b8bfaca16c1a1e7087a2419a3aad5",
+      "bytes": 473
+    },
+    {
+      "path": "documents/alice/学习计划.txt",
+      "sha256": "2ed1c2906d3c4ff095ed59ce0e7e2d22ef73cde98292a9a1d384499fdd81b9b5",
+      "bytes": 212
+    },
+    {
+      "path": "documents/alice/数据分析实习简历.pdf",
+      "sha256": "e7cd1ddcf8c6f8e0de338d87d73caf15b75842ae5709b0e0f863359c8841126c",
+      "bytes": 2156
+    },
+    {
+      "path": "documents/alice/机器学习课程笔记.md",
+      "sha256": "ef71f1f5a5f26d52caf13d9fb51e930eec58ae039aaf168775089a795bccb606",
+      "bytes": 468
+    },
+    {
+      "path": "tasks.jsonl",
+      "sha256": "ec5e8181ecf56432352b8f346a4cb088922c9cc5163e6322caf05c0909cffab2",
+      "bytes": 11527
+    }
+  ],
+  "file_count": 5
+}

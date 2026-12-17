@@ -1,0 +1,18 @@
+{
+  "name": "cost-v1",
+  "version": "phase03-14-runs",
+  "description": "Frozen snapshot of the 14 Phase 03 real-model acceptance runs for cost and latency diagnosis.",
+  "frozen": true,
+  "records": "phase03_runs.json",
+  "created_at": "2026-12-17T11:27:30+08:00",
+  "runs": 14,
+  "fingerprint": "ad921ee2ca4073f2a138f15f4a218c562c38183a2cc9e1976fac35c7c05f9b4a",
+  "files": [
+    {
+      "path": "phase03_runs.json",
+      "sha256": "b41190d224f83d06f8d463517dab07a36111fd229409cc84969d28d345ed84a2",
+      "bytes": 76725
+    }
+  ],
+  "file_count": 1
+}

@@ -1,6 +1,6 @@
-# GrowAgent Frontend（Phase 03F / 03.4）
+# GrowAgent 前端
 
-GrowAgent 个人成长 AI 工作空间的前端应用，技术栈：**React 18 + TypeScript + Vite + Tailwind CSS + shadcn/ui 风格组件（Radix + cva）+ Lucide + React Router + Zustand + TanStack Query + react-markdown（GFM / KaTeX / highlight.js）+ 原生 fetch SSE**。
+这是 GrowAgent（个性化学习与职业成长助手）的前端应用。主要技术栈包括 **React 18 + TypeScript + Vite + Tailwind CSS + shadcn/ui 风格组件（Radix + cva）+ Lucide + React Router + Zustand + TanStack Query + react-markdown（GFM / KaTeX / highlight.js）+ 原生 fetch SSE**。
 
 Phase 03.4 已完成与真实后端的完整联调：真实引用来源与正文可点击引用、历史消息 Run 元数据恢复、Wiki/Memory 真实更新记录、Memory 管理、按次检索开关、附件关联、会话标题与重命名、完整 Wiki 读写与元数据编辑。详细验收见仓库根目录 `docs/PHASE_03_4_JOINT_ACCEPTANCE.md`。
 

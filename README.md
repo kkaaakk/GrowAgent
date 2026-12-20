@@ -1,6 +1,6 @@
 # GrowAgent
 
-GrowAgent 为大学生和职场新人提供学习辅导与职业建议。一个会话可以从知识讲解和练习切换到岗位研究、求职指导和模拟面试。服务保留 Python 包名 `por`。Phase 03 起，每个用户拥有独立的个人资料库、成长 Wiki 与长期 Memory；Phase 04 完成系统化对照评测与 V1.0 收尾，旧项目的 162 份舆情资料仍作为冻结实验资产保留，不进入个人检索。
+[GrowAgent](https://github.com/kkaaakk/GrowAgent) 是面向大学生和职场新人的个性化学习与职业成长助手。你可以在同一个会话中学习知识、做练习、研究岗位、准备求职和模拟面试。每个用户都有独立的个人资料库、成长 Wiki 和长期记忆。
 
 Phase 02 的实现与验收记录见 [docs/PHASE_02_MEMORY.md](docs/PHASE_02_MEMORY.md)，Phase 03 数据中台见 [docs/PHASE_03_DATA_PLATFORM.md](docs/PHASE_03_DATA_PLATFORM.md)，Phase 04 统一评测报告见 [docs/PHASE_04_EVALUATION.md](docs/PHASE_04_EVALUATION.md)，简历技术亮点与量化指标见 [docs/RESUME_HIGHLIGHTS.md](docs/RESUME_HIGHLIGHTS.md)。文件式 Memory 对照实验见 [experiments/memory/RESULTS_FILE.md](experiments/memory/RESULTS_FILE.md)，评测中台说明见 [experiments/evaluation/README.md](experiments/evaluation/README.md)。
 
@@ -72,6 +72,8 @@ npm run dev -- --port 5173
 前端验证：`npm run lint`、`npm run typecheck`、`npm test`、`npm run build`；真实浏览器验收脚本为 `frontend/scripts/verify-phase034.mjs`（依赖真实后端、真实模型与已上传资料，结果见 `docs/PHASE_03_4_JOINT_ACCEPTANCE.md`）。生产部署中浏览器 Token 保存在当前浏览器 `localStorage` 并由 Authorization Bearer 发送；后端密钥与模型 API Key 仅配置在服务端，不下发到浏览器。
 
 ## 启动
+
+Python 发行包名为 `growagent`。为兼容已有部署，导入路径仍为 `por`，环境变量仍以 `POR_` 开头，数据库 schema 仍为 `por_app`。已有环境可沿用原配置和数据目录。
 
 准备 Python 3.11+、uv 与 PostgreSQL。以下命令用 Docker 启动独立开发库，仅绑定本机。容器配置用于临时开发，停止容器后数据随容器清理。需要保留数据时请另配持久卷。
 
@@ -266,7 +268,7 @@ Invoke-RestMethod -Method Post -Headers $headers -Uri "$documentUrl/reprocess"
 Invoke-RestMethod -Method Delete -Headers $headers -Uri $documentUrl
 ```
 
-旧 V1 的 162 份舆情资料仍可通过 `scripts/import_knowledge.py` 导入为 `is_seed=true` 的冻结资产，用于历史实验复现；它们不出现在个人 API 中，也不能被删除。个人资料测试集含 2 个合成用户、18 份资料与 17 道问题，见 [data/growagent/README.md](data/growagent/README.md)。
+历史实验的 162 份舆情资料仍可通过 `scripts/import_knowledge.py` 导入为 `is_seed=true` 的冻结资产，用于历史实验复现；它们不出现在个人 API 中，也不能被删除。个人资料测试集含 2 个合成用户、18 份资料与 17 道问题，见 [data/growagent/README.md](data/growagent/README.md)。
 
 ## 个人成长 Wiki
 

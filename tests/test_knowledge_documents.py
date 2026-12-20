@@ -53,7 +53,7 @@ def fake_process(settings, user_id, document_id, *, library=None):
 @pytest.fixture
 def library(monkeypatch, tmp_path):
     url = make_url(os.environ["POR_TEST_DATABASE_URL"])
-    name = f"por_knowledge_test_{uuid4().hex[:12]}"
+    name = f"growagent_knowledge_test_{uuid4().hex[:12]}"
     admin = create_engine(url, isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}"'))

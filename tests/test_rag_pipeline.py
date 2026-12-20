@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def library(monkeypatch, tmp_path):
     url = make_url(os.environ["POR_TEST_DATABASE_URL"])
-    name = f"por_rag_test_{uuid4().hex[:12]}"
+    name = f"growagent_rag_test_{uuid4().hex[:12]}"
     admin = create_engine(url, isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}"'))

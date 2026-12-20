@@ -15,13 +15,13 @@ jobs:
       postgres:
         image: postgres:17.6
         env:
-          POSTGRES_USER: por
-          POSTGRES_PASSWORD: por-test
-          POSTGRES_DB: por_test
+          POSTGRES_USER: growagent
+          POSTGRES_PASSWORD: growagent-test
+          POSTGRES_DB: growagent_test
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U por -d por_test"
+          --health-cmd "pg_isready -U growagent -d growagent_test"
           --health-interval 3s
           --health-timeout 3s
           --health-retries 15
@@ -37,4 +37,4 @@ jobs:
       - run: uv run --locked ruff check src scripts tests experiments
       - run: uv run --locked pytest -q
         env:
-          POR_TEST_DATABASE_URL: postgresql+psycopg://por:por-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/por_test
+          POR_TEST_DATABASE_URL: postgresql+psycopg://growagent:growagent-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/growagent_test

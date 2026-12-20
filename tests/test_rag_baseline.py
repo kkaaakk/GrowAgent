@@ -215,7 +215,7 @@ def test_parse_pdf_and_scanned_pdf(tmp_path: Path) -> None:
     pdf_path = root / "mixed.pdf"
     document = pymupdf.open()
     page1 = document.new_page(width=595, height=842)
-    page1.insert_text((72, 90), "POR PDF Page One", fontsize=18)
+    page1.insert_text((72, 90), "GrowAgent PDF Page One", fontsize=18)
     page1.insert_text((72, 120), "Recall baseline 2025", fontsize=14)
     page2 = document.new_page(width=595, height=842)
     image = Image.new("RGB", (1000, 240), "white")
@@ -236,7 +236,7 @@ def test_parse_pdf_and_scanned_pdf(tmp_path: Path) -> None:
         by_page.setdefault(segment["locator"]["page"], []).append(segment)
     page1_segments = by_page[1]
     assert page1_segments[0]["locator"]["extraction"] == "text"
-    assert "POR PDF Page One" in page1_segments[0]["text"]
+    assert "GrowAgent PDF Page One" in page1_segments[0]["text"]
     page2_segments = by_page[2]
     assert all(
         segment["locator"]["extraction"] == "ocr" for segment in page2_segments
@@ -260,7 +260,7 @@ def test_parse_png_ocr_with_region(tmp_path: Path) -> None:
     _require_ocr(config)
     image = Image.new("RGB", (900, 220), "white")
     draw = ImageDraw.Draw(image)
-    draw.text((40, 60), "HELLO POR 2026", fill="black", font=font)
+    draw.text((40, 60), "HELLO GrowAgent 2026", fill="black", font=font)
     image.save(root / "sample.png")
 
     parsed = parsing.parse_document(_meta("G1", "sample.png", "png"), config)

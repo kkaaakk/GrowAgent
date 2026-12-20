@@ -1039,6 +1039,88 @@ wheels = [
 ]
 
 [[package]]
+name = "growagent"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "anyio" },
+    { name = "asyncpg" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "openai" },
+    { name = "openai-agents" },
+    { name = "pillow" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "psycopg-pool" },
+    { name = "pydantic" },
+    { name = "python-multipart" },
+    { name = "pyyaml" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "uvicorn" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "ruff" },
+]
+memory = [
+    { name = "mem0ai" },
+]
+rag = [
+    { name = "docling", extra = ["rapidocr"] },
+    { name = "docling-core" },
+    { name = "docling-ibm-models" },
+    { name = "docling-parse" },
+    { name = "docling-slim" },
+    { name = "flagembedding" },
+    { name = "langchain-text-splitters" },
+    { name = "onnxruntime" },
+    { name = "pymilvus" },
+    { name = "rapidocr" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anyio", specifier = ">=4,<5" },
+    { name = "asyncpg", specifier = ">=0.30,<1" },
+    { name = "fastapi", specifier = "==0.138.0" },
+    { name = "httpx", specifier = "==0.28.1" },
+    { name = "numpy", specifier = ">=1.26,<3" },
+    { name = "openai", specifier = "==3.31.0" },
+    { name = "openai-agents", specifier = "==0.24.0" },
+    { name = "pillow", specifier = "==12.2.0" },
+    { name = "psycopg", extras = ["binary"], specifier = "==3.3.6" },
+    { name = "psycopg-pool", specifier = ">=3.3,<4" },
+    { name = "pydantic", specifier = "==2.14.1" },
+    { name = "python-multipart", specifier = "==0.0.34" },
+    { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2,<3" },
+    { name = "uvicorn", specifier = "==0.34.3" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8,<9" },
+    { name = "ruff", specifier = ">=0.11,<1" },
+]
+memory = [{ name = "mem0ai", specifier = "==2.2.1" }]
+rag = [
+    { name = "docling", extras = ["rapidocr"], specifier = "==2.159.0" },
+    { name = "docling-core", specifier = "==2.110.0" },
+    { name = "docling-ibm-models", specifier = "==4.0.5" },
+    { name = "docling-parse", specifier = "==7.29.1" },
+    { name = "docling-slim", specifier = "==2.159.0" },
+    { name = "flagembedding", specifier = "==1.4.2" },
+    { name = "langchain-text-splitters", specifier = "==1.2.0" },
+    { name = "onnxruntime", specifier = "==1.32.0" },
+    { name = "pymilvus", specifier = "==3.0.5" },
+    { name = "rapidocr", specifier = "==3.10.1" },
+]
+
+[[package]]
 name = "grpcio"
 version = "1.86.1"
 source = { registry = "https://pypi.org/simple" }
@@ -3039,88 +3121,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ec/f4/bc762708d6dafd1038b15bd4c933cfa4ed9074af3fae9c79991db4858856/psycopg_pool-3.3.4.tar.gz", hash = "sha256:ef1db57fb80c10f7a9bd378fc076a528daf16c1bc6175ca2dedf938ccf05b01f", size = 33892, upload-time = "2026-12-08T10:27:08.997Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/e4/1f7849571176e45c606c1ee06d9a47963a21ec32bf6e1d9e1bbddcb2fc29/psycopg_pool-3.3.4-py3-none-any.whl", hash = "sha256:be97c68ac0bf7c9eb95cd9640a5844e0eff3c5151df8805894d8873f30a8cecd", size = 42507, upload-time = "2026-12-08T10:27:04.944Z" },
-]
-
-[[package]]
-name = "public-opinion-research-v2"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "anyio" },
-    { name = "asyncpg" },
-    { name = "fastapi" },
-    { name = "httpx" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "openai" },
-    { name = "openai-agents" },
-    { name = "pillow" },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "psycopg-pool" },
-    { name = "pydantic" },
-    { name = "python-multipart" },
-    { name = "pyyaml" },
-    { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "uvicorn" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "ruff" },
-]
-memory = [
-    { name = "mem0ai" },
-]
-rag = [
-    { name = "docling", extra = ["rapidocr"] },
-    { name = "docling-core" },
-    { name = "docling-ibm-models" },
-    { name = "docling-parse" },
-    { name = "docling-slim" },
-    { name = "flagembedding" },
-    { name = "langchain-text-splitters" },
-    { name = "onnxruntime" },
-    { name = "pymilvus" },
-    { name = "rapidocr" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "anyio", specifier = ">=4,<5" },
-    { name = "asyncpg", specifier = ">=0.30,<1" },
-    { name = "fastapi", specifier = "==0.138.0" },
-    { name = "httpx", specifier = "==0.28.1" },
-    { name = "numpy", specifier = ">=1.26,<3" },
-    { name = "openai", specifier = "==3.31.0" },
-    { name = "openai-agents", specifier = "==0.24.0" },
-    { name = "pillow", specifier = "==12.2.0" },
-    { name = "psycopg", extras = ["binary"], specifier = "==3.3.6" },
-    { name = "psycopg-pool", specifier = ">=3.3,<4" },
-    { name = "pydantic", specifier = "==2.14.1" },
-    { name = "python-multipart", specifier = "==0.0.34" },
-    { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2,<3" },
-    { name = "uvicorn", specifier = "==0.34.3" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8,<9" },
-    { name = "ruff", specifier = ">=0.11,<1" },
-]
-memory = [{ name = "mem0ai", specifier = "==2.2.1" }]
-rag = [
-    { name = "docling", extras = ["rapidocr"], specifier = "==2.159.0" },
-    { name = "docling-core", specifier = "==2.110.0" },
-    { name = "docling-ibm-models", specifier = "==4.0.5" },
-    { name = "docling-parse", specifier = "==7.29.1" },
-    { name = "docling-slim", specifier = "==2.159.0" },
-    { name = "flagembedding", specifier = "==1.4.2" },
-    { name = "langchain-text-splitters", specifier = "==1.2.0" },
-    { name = "onnxruntime", specifier = "==1.32.0" },
-    { name = "pymilvus", specifier = "==3.0.5" },
-    { name = "rapidocr", specifier = "==3.10.1" },
 ]
 
 [[package]]

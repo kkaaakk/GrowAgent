@@ -1,7 +1,7 @@
 [project]
-name = "public-opinion-research-v2"
+name = "growagent"
 version = "0.1.0"
-description = "GrowAgent personalized learning and career assistant"
+description = "GrowAgent · 个性化学习与职业成长助手"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

@@ -118,6 +118,25 @@ def upload(client, name: str, content: bytes, headers=None, **fields):
     )
 
 
+def test_originals_without_rag_never_touch_the_index(library, monkeypatch):
+    client, _, _ = library
+    monkeypatch.setenv("POR_ENABLE_RAG", "false")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("disabled RAG must not process or delete vectors")
+
+    monkeypatch.setattr(service, "process_document", forbidden)
+    monkeypatch.setattr(service, "delete_document_index", forbidden)
+    assert not client.get("/capabilities").json()["retrieval"]["personal"]
+    result = upload(client, "notes.txt", b"synthetic notes")
+    assert result.status_code == 201
+    assert result.json()["document"]["processing_status"] == "pending"
+    path = f"{COLLECTION}/{result.json()['document_id']}"
+    assert client.get(path + "/file").content == b"synthetic notes"
+    assert client.post(path + "/reprocess").status_code == 503
+    assert client.delete(path).status_code == 204
+
+
 def test_import_frozen_seed_corpus_twice(library):
     client, db, _ = library
     first = run_import()

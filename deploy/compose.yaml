@@ -1,0 +1,65 @@
+name: growagent
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+  pull_policy: never
+
+services:
+  db:
+    <<: *common
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?set PG_ADMIN_PASSWORD}
+      POSTGRES_DB: growagent
+      APP_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    command: [postgres, -c, shared_buffers=48MB, -c, work_mem=2MB,
+              -c, maintenance_work_mem=24MB, -c, max_connections=24,
+              -c, max_parallel_workers_per_gather=0, -c, jit=off,
+              -c, log_min_error_statement=panic, -c, log_parameter_max_length_on_error=0]
+    mem_limit: 256m
+    memswap_limit: 256m
+    stop_grace_period: 60s
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/10-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'PGPASSWORD="$$APP_PASSWORD" psql -h 127.0.0.1 -U growagent -d growagent -c "SELECT 1" >/dev/null']
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  api:
+    <<: *common
+    image: growagent:${RELEASE:?set RELEASE}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    environment:
+      POR_DATABASE_URL: postgresql+psycopg://growagent:${DB_PASSWORD:?}@db:5432/growagent
+      POR_API_TOKENS: '{"${OWNER:-demo}":"${API_TOKEN:?set API_TOKEN}"}'
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:?set DASHSCOPE_API_KEY}
+      POR_DB_POOL_SIZE: "2"
+      POR_DB_MAX_OVERFLOW: "3"
+      POR_ENABLE_RAG: "false"
+      POR_ENABLE_MEMORY: "true"
+      POR_ENABLE_TAVILY: "${POR_ENABLE_TAVILY:-false}"
+      TAVILY_API_KEY: "${TAVILY_API_KEY:-}"
+      POR_MODEL: ${POR_MODEL:-qwen-plus}
+      POR_ROUTER_MODEL: ${POR_ROUTER_MODEL:-qwen-flash}
+      POR_SUMMARY_MODEL: ${POR_SUMMARY_MODEL:-qwen-flash}
+      POR_MEMORY_MODEL: ${POR_MEMORY_MODEL:-qwen-flash}
+      POR_MAX_MODEL_CALLS: "${POR_MAX_MODEL_CALLS:-16}"
+      POR_MAX_TOOL_CALLS: "${POR_MAX_TOOL_CALLS:-16}"
+      POR_MAX_SEARCH_CALLS: "${POR_MAX_SEARCH_CALLS:-4}"
+      POR_TOKEN_LIMIT: "${POR_TOKEN_LIMIT:-80000}"
+    mem_limit: 512m
+    memswap_limit: 512m
+    stop_grace_period: 120s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - ${WORKSPACE:-/srv/growagent/workspace}:/workspace
+
+volumes:
+  pgdata:

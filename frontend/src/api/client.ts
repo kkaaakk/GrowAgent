@@ -1,5 +1,5 @@
 import { ApiError, toApiError } from "@/lib/errors";
-import { apiUrl, getAuthToken, USE_MOCKS } from "./config";
+import { apiUrl, getAuthToken, PROXY_AUTH, USE_MOCKS } from "./config";
 
 export interface ApiRequestInit extends Omit<RequestInit, "body"> {
   body?: BodyInit | Record<string, unknown> | null;
@@ -28,7 +28,10 @@ export async function apiFetch(path: string, init: ApiRequestInit = {}): Promise
   const { body, rawBody, headers: rawHeaders, ...rest } = init;
   const headers = new Headers(rawHeaders);
   const token = getAuthToken();
-  if (token && !headers.has("Authorization")) {
+  if (PROXY_AUTH) {
+    headers.delete("Authorization");
+    headers.set("X-GrowAgent", "1");
+  } else if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 

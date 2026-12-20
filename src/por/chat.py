@@ -203,10 +203,9 @@ async def execute(turn: Turn, message, memory, servers):
         if not isinstance(error, Exception):
             raise
         log.warning(
-            "Run failed run=%s error=%s detail=%s",
+            "Run failed run=%s error=%s",
             run.run_id,
             type(error).__name__,
-            str(error).replace("\n", " ")[:240],
         )
         limited = isinstance(error, BudgetExceeded)
         raise HTTPException(

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Run as root from an extracted release. Never source operator-supplied secrets.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+base=/srv/growagent
+web=/var/www/growagent
+envfile=$base/.env
+export RELEASE
+RELEASE=$(cat ../VERSION)
+[[ $RELEASE =~ ^[0-9a-f]{40}$ ]]
+dc() { docker compose --env-file "$envfile" -f compose.yaml "$@"; }
+case ${1:-} in
+  init)
+    # Interactive once. Never print secrets or put them in command arguments.
+    [[ ! -e "$envfile" && ! -e /etc/nginx/growagent.htpasswd ]] || {
+      echo "Credentials already exist; refusing to overwrite" >&2; exit 1;
+    }
+    read -rsp 'DashScope API key: ' key; echo
+    [[ $key =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "Invalid key format"; exit 1; }
+    read -rsp 'Basic password for demo (at least 16 characters): ' pass; echo
+    [[ ${#pass} -ge 16 ]] || { echo "Password too short"; exit 1; }
+    hash=$(printf '%s\n' "$pass" | openssl passwd -6 -stdin)
+    install -d -m 700 "$base"
+    {
+      printf 'PG_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+      printf 'DB_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+      printf 'API_TOKEN=%s\n' "$(openssl rand -hex 32)"
+      printf 'DASHSCOPE_API_KEY=%s\n' "$key"
+      sed -n '/^OWNER=/p; /^POR_/p; /^TAVILY_API_KEY=/p' env.example
+    } > "$envfile"
+    printf 'demo:%s\n' "$hash" > /etc/nginx/growagent.htpasswd
+    chgrp www-data /etc/nginx/growagent.htpasswd
+    chmod 640 /etc/nginx/growagent.htpasswd
+    ;;
+  install)
+    (cd .. && sha256sum -c SHA256SUMS)
+    dc config -q
+    token=$(sed -n 's/^API_TOKEN=//p' "$envfile")
+    [[ $token =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid API_TOKEN"; exit 1; }
+    test -s /etc/nginx/growagent.htpasswd
+    chmod 644 init.sql
+    docker load -i ../images.tar
+    install -d -m 700 -o 10001 -g 10001 "$base/workspace"
+    install -d -m 755 "$web" "$web/$RELEASE"
+    cp -R ../dist/. "$web/$RELEASE/"
+    chmod -R u=rwX,go=rX "$web/$RELEASE"
+    dc up -d --wait --wait-timeout 150
+    # Warm up the existing lazy table initialization without putting the token in argv.
+    printf 'Authorization: Bearer %s\n' "$token" |
+      curl -fsS -H @- http://127.0.0.1:8000/sessions >/dev/null
+    printf 'proxy_set_header Authorization "Bearer %s";\n' "$token" > /etc/nginx/growagent-token.inc.new
+    chmod 600 /etc/nginx/growagent-token.inc.new
+    mv -f /etc/nginx/growagent-token.inc.new /etc/nginx/growagent-token.inc
+    if [[ ! -e /etc/nginx/sites-available/growagent ]]; then
+      install -m 644 nginx.conf /etc/nginx/sites-available/growagent
+    fi
+    ln -sfn /etc/nginx/sites-available/growagent /etc/nginx/sites-enabled/growagent
+    nginx -t
+    ln -sfn "$web/$RELEASE" "$web/current.new"
+    mv -Tf "$web/current.new" "$web/current"
+    ln -sfn "$(realpath ..)" "$base/current"
+    systemctl enable --now nginx
+    systemctl reload nginx
+    ;;
+  backup)
+    dir="$base/backups/$(date -u +%Y%m%dT%H%M%SZ)"
+    mkdir -p "$base/backups"
+    mkdir "$dir"
+    dc stop api
+    trap 'dc start api' EXIT
+    dc exec -T db pg_dump -U postgres -Fc growagent > "$dir/db.dump"
+    dc exec -T db pg_restore -l < "$dir/db.dump" >/dev/null
+    tar -C "$base" -czf "$dir/workspace.tgz" workspace
+    cp ../VERSION "$dir/"
+    (cd "$dir" && sha256sum db.dump workspace.tgz VERSION > SHA256SUMS)
+    echo "$dir"
+    ;;
+  compose) shift; dc "$@" ;;
+  *) echo "Usage: bash ops.sh init|install|backup|compose ..." >&2; exit 2 ;;
+esac

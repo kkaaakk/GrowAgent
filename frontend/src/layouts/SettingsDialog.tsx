@@ -17,6 +17,7 @@ import { Switch } from "@/components/ui/primitives";
 import { Spinner } from "@/components/shared/StateViews";
 import {
   API_BASE,
+  PROXY_AUTH,
   getStoredToken,
   hasEnvToken,
   setStoredToken,
@@ -56,7 +57,7 @@ export function SettingsDialog() {
 
   useEffect(() => {
     if (open) {
-      setToken(getStoredToken());
+      if (!PROXY_AUTH) setToken(getStoredToken());
       setHealth(null);
     }
   }, [open]);
@@ -101,7 +102,7 @@ export function SettingsDialog() {
         <DialogHeader>
           <DialogTitle>设置</DialogTitle>
           <DialogDescription>
-            配置后端连接与 Agent 行为。本地开发由 Vite 代理转发到 FastAPI 后端。
+            {PROXY_AUTH ? "访问身份由服务器验证。" : "配置后端连接与 Agent 行为。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -113,7 +114,7 @@ export function SettingsDialog() {
                 <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
                   {USE_MOCKS
                     ? "当前构建启用了 VITE_USE_MOCKS=true：所有数据来自开发环境 Mock，仅用于界面与交互演示，不代表真实后端结果。"
-                    : "当前连接真实后端服务：会话、检索、引用、Wiki 与 Memory 均读写服务端真实数据。"}
+                    : "会话、Wiki 与 Memory 保存到服务器。检索功能以当前服务配置为准。"}
                 </p>
               </div>
               <span
@@ -138,35 +139,39 @@ export function SettingsDialog() {
                 （由环境变量 VITE_API_BASE_URL 配置）
               </span>
             </div>
-            <label className="block pt-1 text-[12.5px] font-medium text-foreground" htmlFor="api-token">
-              Bearer Token
-            </label>
-            <div className="relative">
-              <Input
-                id="api-token"
-                type={showToken ? "text" : "password"}
-                value={token}
-                onChange={(event) => setToken(event.target.value)}
-                placeholder={
-                  hasEnvToken() ? "已通过开发环境 VITE_API_TOKEN 提供，可留空" : "输入 POR_API_TOKENS 中分配给你的 token"
-                }
-                className="pr-9 font-mono text-[12.5px]"
-                autoComplete="off"
-              />
-              <button
-                type="button"
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                onClick={() => setShowToken((value) => !value)}
-                aria-label={showToken ? "隐藏 Token" : "显示 Token"}
-              >
-                {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              </button>
-            </div>
-            <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-              Token 仅保存在当前浏览器的 localStorage 中，并随请求头 Authorization: Bearer 发送；同一浏览器下的其他脚本可读取它，
-              请勿在公共设备上保存生产凭据。VITE_API_TOKEN 仅作为本地开发便利配置，生产构建不会打包该变量；后端密钥与模型 API Key 只配置在服务端。
-              保存新的 Token 会中止当前生成、清空前端缓存并回到首页，避免不同用户的数据混用。
-            </p>
+            {!PROXY_AUTH && (
+              <>
+                <label className="block pt-1 text-[12.5px] font-medium text-foreground" htmlFor="api-token">
+                  Bearer Token
+                </label>
+                <div className="relative">
+                  <Input
+                    id="api-token"
+                    type={showToken ? "text" : "password"}
+                    value={token}
+                    onChange={(event) => setToken(event.target.value)}
+                    placeholder={
+                      hasEnvToken() ? "已通过开发环境 VITE_API_TOKEN 提供，可留空" : "输入 POR_API_TOKENS 中分配给你的 token"
+                    }
+                    className="pr-9 font-mono text-[12.5px]"
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                    onClick={() => setShowToken((value) => !value)}
+                    aria-label={showToken ? "隐藏 Token" : "显示 Token"}
+                  >
+                    {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+                <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                  Token 仅保存在当前浏览器的 localStorage 中，并随请求头 Authorization: Bearer 发送；同一浏览器下的其他脚本可读取它，
+                  请勿在公共设备上保存生产凭据。VITE_API_TOKEN 仅作为本地开发便利配置，生产构建不会打包该变量；后端密钥与模型 API Key 只配置在服务端。
+                  保存新的 Token 会中止当前生成、清空前端缓存并回到首页，避免不同用户的数据混用。
+                </p>
+              </>
+            )}
             <div className="flex items-center gap-2 pt-1">
               <Button variant="outline" size="sm" onClick={() => void testConnection()} disabled={testing}>
                 {testing ? <Spinner className="h-3.5 w-3.5" /> : <PlugZap className="h-3.5 w-3.5" />}
@@ -220,11 +225,11 @@ export function SettingsDialog() {
 
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
-            取消
+            {PROXY_AUTH ? "关闭" : "取消"}
           </Button>
-          <Button size="sm" onClick={save}>
+          {!PROXY_AUTH && <Button size="sm" onClick={save}>
             保存
-          </Button>
+          </Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

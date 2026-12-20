@@ -101,7 +101,7 @@ export function Composer({
           personal: retrievalPrefs.personal && capabilities.personal,
           web: retrievalPrefs.web && capabilities.web,
         },
-        attachments: readyAttachments.length ? readyAttachments : undefined,
+        attachments: capabilities.personal && readyAttachments.length ? readyAttachments : undefined,
       });
       if (ok !== false) {
         setValue("");
@@ -307,34 +307,38 @@ export function Composer({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                  aria-label="添加附件"
-                  disabled={disabled}
-                >
-                  {uploading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Paperclip className="h-4 w-4" />
-                  )}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>
-                添加附件：保存至个人资料并建立索引，同时关联到本轮提问（可在「个人资料」中管理或删除）
-              </TooltipContent>
-            </Tooltip>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept={ACCEPT}
-              className="hidden"
-              onChange={(event) => void handleFiles(event.target.files)}
-            />
+            {capabilities.personal && (
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      aria-label="添加附件"
+                      disabled={disabled}
+                    >
+                      {uploading ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Paperclip className="h-4 w-4" />
+                      )}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    添加附件：保存至个人资料并建立索引，同时关联到本轮提问（可在「个人资料」中管理或删除）
+                  </TooltipContent>
+                </Tooltip>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={ACCEPT}
+                  className="hidden"
+                  onChange={(event) => void handleFiles(event.target.files)}
+                />
+              </>
+            )}
             {isStreaming ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -382,7 +386,7 @@ export function Composer({
         )}
       >
         <span>Enter 发送 · Shift + Enter 换行</span>
-        <span>附件会保存至个人资料</span>
+        {capabilities.personal && <span>附件会保存至个人资料</span>}
       </div>
     </div>
   );

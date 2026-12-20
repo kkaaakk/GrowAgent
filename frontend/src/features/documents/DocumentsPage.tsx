@@ -33,6 +33,7 @@ import { EmptyState, ErrorState, ConfirmDialog, PageHeader, PageLoading, Spinner
 import { MarkdownContent } from "@/components/shared/MarkdownContent";
 import { ApiError, errorMessage } from "@/lib/errors";
 import { cn, formatBytes, formatDateTime } from "@/lib/utils";
+import { getCapabilities, USE_MOCKS } from "@/api/system";
 import type { DocumentStatus, KnowledgeDocument } from "@/types/api";
 import {
   deleteDocument,
@@ -74,6 +75,8 @@ function StatusBadge({ status }: { status: DocumentStatus }) {
 }
 
 export function DocumentsPage() {
+  const capabilities = useQuery({ queryKey: ["capabilities"], queryFn: getCapabilities, staleTime: 60_000 });
+  const rag = USE_MOCKS || capabilities.data?.retrieval.personal === true;
   const [searchParams, setSearchParams] = useSearchParams();
   const activeDocId = searchParams.get("doc");
   const [searchInput, setSearchInput] = useState("");
@@ -94,7 +97,7 @@ export function DocumentsPage() {
     staleTime: 5_000,
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];
-      return items.some((item) => item.processing_status === "pending" || item.processing_status === "processing")
+      return rag && items.some((item) => item.processing_status === "pending" || item.processing_status === "processing")
         ? 3000
         : false;
     },
@@ -169,7 +172,7 @@ export function DocumentsPage() {
       <div className="mx-auto w-full max-w-[1080px] px-5 py-6 sm:px-8">
         <PageHeader
           title="个人资料"
-          description="管理用于 RAG 个人资料检索的原始文件。上传成功不等于可检索，需等待解析与索引完成。"
+          description={rag ? "上传后需等待解析与索引完成才能检索。" : "当前仅管理原件，Agent 无法检索或引用这些文件。"}
           actions={
             <>
               <Button
@@ -213,10 +216,14 @@ export function DocumentsPage() {
           </div>
           <div className="flex items-center gap-3 text-[12px] text-muted-foreground">
             <span>共 {counts.total} 份</span>
-            <span className="h-3 w-px bg-border" />
-            <span>可检索 {counts.ready}</span>
-            <span>处理中 {counts.busy}</span>
-            <span>失败 {counts.failed}</span>
+            {rag && (
+              <>
+                <span className="h-3 w-px bg-border" />
+                <span>可检索 {counts.ready}</span>
+                <span>处理中 {counts.busy}</span>
+                <span>失败 {counts.failed}</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -237,7 +244,7 @@ export function DocumentsPage() {
               description={
                 search
                   ? `没有标题包含「${search}」的文件，可尝试更换关键词。`
-                  : "上传课程笔记、简历或项目文档，完成索引后即可在对话中被 Agent 检索并引用。"
+                  : !rag ? "可上传、查看和下载原件。" : "上传课程笔记、简历或项目文档，完成索引后即可在对话中被 Agent 检索并引用。"
               }
               action={
                 search ? (
@@ -302,7 +309,7 @@ export function DocumentsPage() {
                         {formatDateTime(doc.created_at)}
                       </td>
                       <td className="px-3 py-3">
-                        {doc.processing_status === "failed" ? (
+                        {!rag ? <Badge>已保存原件</Badge> : doc.processing_status === "failed" ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <span>
@@ -340,7 +347,7 @@ export function DocumentsPage() {
                             </TooltipTrigger>
                             <TooltipContent>查看原文</TooltipContent>
                           </Tooltip>
-                          {doc.processing_status === "failed" && (
+                          {rag && (doc.processing_status === "failed" || doc.processing_status === "pending") && (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <button
@@ -383,17 +390,18 @@ export function DocumentsPage() {
           )}
         </div>
 
-        {counts.failed > 0 && (
+        {rag && counts.failed > 0 && (
           <p className="mt-2.5 text-[11.5px] leading-relaxed text-muted-foreground">
             索引失败的文件不会被 Agent 检索或引用；可点击行内重试按钮重新解析，或查看失败原因后重新上传。
           </p>
         )}
       </div>
 
-      <UploadDialog open={uploadOpen} onOpenChange={setUploadOpen} />
+      <UploadDialog rag={rag} open={uploadOpen} onOpenChange={setUploadOpen} />
 
       {activeDocId && (
         <DocumentDetailDialog
+          rag={rag}
           documentId={activeDocId}
           onClose={closeDoc}
           onRetry={retry}
@@ -428,9 +436,11 @@ export function DocumentsPage() {
 /* ------------------------------ Upload dialog ------------------------------ */
 
 function UploadDialog({
+  rag,
   open,
   onOpenChange,
 }: {
+  rag: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -466,6 +476,8 @@ function UploadDialog({
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
       if (result.duplicate) {
         toast.info(`内容已存在：已复用原文档「${doc.title}」`);
+      } else if (!rag) {
+        toast.success("原件已保存，未建立检索索引");
       } else if (doc.processing_status === "ready") {
         toast.success(`「${doc.title}」已上传并完成索引，可被 Agent 检索`);
       } else if (doc.processing_status === "failed") {
@@ -497,7 +509,7 @@ function UploadDialog({
         <DialogHeader>
           <DialogTitle>上传个人资料</DialogTitle>
           <DialogDescription>
-            支持 PDF、DOCX、PPTX、Markdown、TXT、JSON、PNG/JPEG。上传后后端会同步执行解析、分块、向量化与索引，较大文件可能需要数十秒。
+            支持 PDF、DOCX、PPTX、Markdown、TXT、JSON、PNG/JPEG。{rag ? "上传后将同步解析和索引。" : "仅保存原件。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -571,7 +583,7 @@ function UploadDialog({
             <div className="flex items-start gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
               <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
               <p>
-                正在上传并解析索引… 当前后端在上传请求内同步完成 Docling 解析、BGE-M3 向量化与 Milvus 索引，请保持页面打开。
+                {rag ? "正在上传并解析索引…" : "正在上传原件…"}
               </p>
             </div>
           )}
@@ -584,7 +596,7 @@ function UploadDialog({
           </Button>
           <Button size="sm" onClick={() => void submit()} disabled={!file || uploading}>
             {uploading ? <Spinner className="h-3.5 w-3.5" /> : <Upload className="h-3.5 w-3.5" />}
-            {uploading ? "上传并索引中…" : "上传并解析"}
+            {uploading ? "上传中…" : rag ? "上传并解析" : "保存原件"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -595,11 +607,13 @@ function UploadDialog({
 /* --------------------------- Document detail modal --------------------------- */
 
 function DocumentDetailDialog({
+  rag,
   documentId,
   onClose,
   onRetry,
   reprocessing,
 }: {
+  rag: boolean;
   documentId: string;
   onClose: () => void;
   onRetry: (doc: KnowledgeDocument) => void;
@@ -725,17 +739,16 @@ function DocumentDetailDialog({
           <>
             <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border/70 bg-secondary/25 px-5 py-2.5 text-[12px] text-muted-foreground">
               <span className="flex items-center gap-1.5">
-                处理状态
-                <StatusBadge status={doc.processing_status} />
+                {rag ? <StatusBadge status={doc.processing_status} /> : "已保存原件"}
               </span>
-              {doc.processing_status === "ready" && (
+              {rag && doc.processing_status === "ready" && (
                 <>
                   <span>
                     索引完成于 {formatDateTime(doc.indexed_at)} · {doc.chunk_count} 个分块
                   </span>
                 </>
               )}
-              {doc.processing_status === "failed" && (
+              {rag && doc.processing_status === "failed" && (
                 <span className="text-destructive">失败原因：{doc.processing_error || "未知"}</span>
               )}
               {doc.category && <span>分类：{doc.category}</span>}
@@ -788,7 +801,7 @@ function DocumentDetailDialog({
                   <Download className="h-3.5 w-3.5" />
                   下载原文件
                 </Button>
-                {doc.processing_status === "failed" && (
+                {rag && (doc.processing_status === "failed" || doc.processing_status === "pending") && (
                   <Button
                     variant="outline"
                     size="sm"

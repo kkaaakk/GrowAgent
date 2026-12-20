@@ -148,6 +148,19 @@ def names(request):
     return {t["function"]["name"] for t in request.get("tools", [])}
 
 
+def test_model_failure_does_not_log_provider_detail(service, monkeypatch, caplog):
+    client, sid, _ = service
+
+    def fail(settings):
+        raise RuntimeError("private-provider-detail")
+
+    monkeypatch.setattr(models, "model_client", fail)
+    response = client.post("/chat", json=body(sid))
+    assert response.status_code == 502
+    assert "RuntimeError" in caplog.text
+    assert "private-provider-detail" not in caplog.text + response.text
+
+
 def test_routing_isolation_native_history_and_rolling_summary(service):
     c, sid, p = service
     path = f"/sessions/{sid}"

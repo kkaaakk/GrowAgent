@@ -2,6 +2,8 @@ export const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\
 
 export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === "true";
 
+export const PROXY_AUTH = import.meta.env.VITE_PROXY_AUTH === "true";
+
 const TOKEN_KEY = "growagent.api_token";
 
 /**
@@ -32,7 +34,7 @@ export function setStoredToken(token: string): void {
 }
 
 export function getAuthToken(): string {
-  return getStoredToken() || envToken();
+  return PROXY_AUTH ? "" : getStoredToken() || envToken();
 }
 
 export function hasEnvToken(): boolean {

@@ -54,10 +54,13 @@ async def storage_error(_request, error: StorageError):
 
 def _process(library: KnowledgeDocuments, owner: str, document_id: str) -> dict:
     """Run the real pipeline synchronously and return the authoritative row."""
+    settings = library.settings or Settings.from_env()
+    if not settings.rag_enabled:
+        return library.get(owner, document_id)
+
     from por.rag.service import DocumentProcessingError
     from por.rag.service import process_document as run_pipeline
 
-    settings = library.settings or Settings.from_env()
     try:
         run_pipeline(settings, owner, document_id, library=library)
     except DocumentProcessingError as exc:
@@ -176,6 +179,8 @@ def get_file(document_id: DocumentId, library: Library, owner: Owner) -> Respons
 @router.delete("/{document_id}", status_code=204, response_class=Response)
 def delete_document(document_id: DocumentId, library: Library, owner: Owner) -> Response:
     library.delete(owner, document_id)
+    if not (library.settings or Settings.from_env()).rag_enabled:
+        return
     try:
         from por.rag.service import delete_document_index
 

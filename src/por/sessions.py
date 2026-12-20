@@ -177,7 +177,7 @@ class Store:
         url = make_url(db.database_url()).set(drivername="postgresql+asyncpg")
         # A dedicated physical connection owns the advisory lock across commits.
         # NullPool closes it (and releases the lock) even on a failed or cancelled Run.
-        self.engine = create_async_engine(url, poolclass=NullPool)
+        self.engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
         self.lock = asyncio.Lock()
         self.ready = False
 

@@ -1,6 +1,7 @@
 """Non-secret settings shared by tools, the API and the knowledge platform."""
 
 import os
+from hashlib import sha256
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
@@ -18,7 +19,7 @@ class ConfigurationError(ValueError):
 
 
 class Settings(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
     provider: Provider
     model: str
@@ -44,6 +45,19 @@ class Settings(BaseModel):
     tavily_enabled: bool = False
     request_timeout_seconds: PositiveInt = 90
     rag_enabled: bool = True
+    rag_mode: Literal["local", "cloud"] = "local"
+    rag_dimension: Literal[1024] = 1024
+    rag_timeout: int = Field(15, ge=1, le=60)
+    rag_retries: int = Field(2, ge=0, le=4)
+    rag_task_timeout: int = Field(180, ge=30, le=900)
+    rag_max_pages: PositiveInt = 20
+    rag_max_bytes: PositiveInt = 5 * 1024 * 1024
+    rag_max_chars: PositiveInt = 100000
+    rag_max_chunks: PositiveInt = 300
+    rag_concurrency: Literal[1] = 1
+    rag_workspace_id: str = Field("", pattern="^[a-z0-9-]*$")
+    rag_signed_url_dir: str = ""
+    rag_index_type: Literal["AUTOINDEX", "HNSW"] = "HNSW"
     rag_docling_artifacts: str = ""
     rag_embedding_model: str = "BAAI/bge-m3"
     rag_embedding_path: str = ".tmp/rag_models/bge-m3"
@@ -52,7 +66,7 @@ class Settings(BaseModel):
     rag_embedding_max_length: int = Field(default=512, ge=64, le=8192)
     rag_chunk_max_tokens: int = Field(default=480, ge=64, le=8192)
     rag_milvus_uri: str = "http://127.0.0.1:19530"
-    rag_milvus_token: str = ""
+    rag_milvus_token: str = Field("", repr=False, exclude=True)
     rag_collection: str = "grow_knowledge_v1"
     rag_analyzer: str = "chinese"
     rag_candidate_k: int = Field(default=20, ge=1, le=200)
@@ -63,8 +77,37 @@ class Settings(BaseModel):
     rag_reranker_path: str = ".tmp/rag_models/bge-reranker-v2-m3"
     wiki_auto_save: bool = True
 
+    @property
+    def cloud(self) -> bool:
+        return self.rag_mode == "cloud"
+
+    @property
+    def rag_version(self) -> str:
+        # Never use credentials in persistent version identifiers.
+        parts = (
+            self.rag_milvus_uri.rstrip("/"),
+            self.rag_collection,
+            self.rag_analyzer,
+            self.rag_index_type,
+            self.rag_embedding_model,
+            self.rag_chunk_max_tokens,
+        )
+        return "cloud-v1-" + sha256(repr(parts).encode()).hexdigest()[:20]
+
     @model_validator(mode="after")
     def validate_rag_limits(self) -> "Settings":
+        if self.cloud:
+            if (
+                not self.rag_collection.startswith("ga_v4_")
+                or self.rag_embedding_model != "text-embedding-v4"
+            ):
+                raise ValueError(
+                    "Cloud mode requires text-embedding-v4 and a dedicated ga_v4_ collection"
+                )
+            if self.rag_reranker_enabled or self.rag_embedding_batch_size > 10:
+                raise ValueError("Cloud mode requires reranker off and batch size <=10")
+        elif self.rag_collection.startswith("ga_v4_"):
+            raise ValueError("Cloud collections are reserved for text-embedding-v4")
         if self.rag_top_k > self.rag_candidate_k:
             raise ValueError("POR_RAG_TOP_K must not exceed POR_RAG_CANDIDATE_K.")
         return self
@@ -82,7 +125,24 @@ class Settings(BaseModel):
                 "POR_EVIDENCE_PREVIEW_CHARS must be between 64 and 1600."
             )
         light = "qwen-flash" if provider == "dashscope" else _DEFAULT_MODELS[provider]
+        mode = os.getenv("POR_RAG_MODE", "local").strip()
+        cloud = mode == "cloud"
         return cls(
+            rag_mode=mode,
+            rag_dimension=int(os.getenv("POR_RAG_DIMENSION", "1024")),
+            rag_timeout=int(os.getenv("POR_RAG_TIMEOUT", "15")),
+            rag_retries=int(os.getenv("POR_RAG_RETRIES", "2")),
+            rag_task_timeout=int(os.getenv("POR_RAG_TASK_TIMEOUT", "180")),
+            rag_max_pages=positive_env("POR_RAG_MAX_PAGES", 20),
+            rag_max_bytes=positive_env("POR_KNOWLEDGE_MAX_BYTES", 5 * 1024 * 1024),
+            rag_max_chars=positive_env("POR_RAG_MAX_CHARS", 100000),
+            rag_max_chunks=positive_env("POR_RAG_MAX_CHUNKS", 300),
+            rag_concurrency=int(os.getenv("POR_RAG_CONCURRENCY", "1")),
+            rag_workspace_id=os.getenv("POR_RAG_WORKSPACE_ID", "").strip(),
+            rag_signed_url_dir=os.getenv("POR_RAG_SIGNED_URL_DIR", "").strip(),
+            rag_index_type=os.getenv(
+                "POR_RAG_INDEX_TYPE", "AUTOINDEX" if cloud else "HNSW"
+            ),
             provider=provider,
             model=os.environ.get("POR_MODEL", "").strip() or _DEFAULT_MODELS[provider],
             router_model=os.getenv("POR_ROUTER_MODEL") or light,
@@ -109,7 +169,7 @@ class Settings(BaseModel):
             rag_enabled=flag_env("POR_ENABLE_RAG", True),
             rag_docling_artifacts=os.getenv("POR_RAG_DOCLING_ARTIFACTS", "").strip(),
             rag_embedding_model=os.getenv("POR_RAG_EMBEDDING_MODEL", "").strip()
-            or "BAAI/bge-m3",
+            or ("text-embedding-v4" if cloud else "BAAI/bge-m3"),
             rag_embedding_path=os.getenv("POR_RAG_EMBEDDING_PATH", "").strip()
             or ".tmp/rag_models/bge-m3",
             rag_embedding_device=os.getenv("POR_RAG_DEVICE", "").strip() or "cpu",
@@ -120,7 +180,7 @@ class Settings(BaseModel):
             or "http://127.0.0.1:19530",
             rag_milvus_token=os.getenv("POR_RAG_MILVUS_TOKEN", "").strip(),
             rag_collection=os.getenv("POR_RAG_COLLECTION", "").strip()
-            or "grow_knowledge_v1",
+            or ("ga_v4_personal_v1" if cloud else "grow_knowledge_v1"),
             rag_analyzer=os.getenv("POR_RAG_ANALYZER", "").strip() or "chinese",
             rag_candidate_k=positive_env("POR_RAG_CANDIDATE_K", 20),
             rag_top_k=positive_env("POR_RAG_TOP_K", 5),

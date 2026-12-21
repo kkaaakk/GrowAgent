@@ -152,6 +152,8 @@ def chunk_document(
     tokenizer: Any | None = None,
     chunker: Any | None = None,
 ) -> list[dict]:
+    if settings.cloud and chunker is None:
+        return _cloud_chunks(document, settings)
     text = str(document["text"])
     segments = document["segments"]
     if not text.strip() or not segments:
@@ -170,6 +172,7 @@ def chunk_document(
     line_starts = _line_starts(text)
     chunks: list[dict] = []
     anomalies: list[dict] = []
+    consumed: dict[str, int] = {}
     for raw in chunker.chunk(docling_doc):
         body = str(raw.text)
         if not body.strip():
@@ -187,7 +190,19 @@ def chunk_document(
             segment = segments_by_ref.get(ref)
             if segment is None:
                 continue
-            located = _find_piece_range(segment, body)
+            if settings.cloud:
+                # Avoid quadratic fuzzy matching and repeated text mapping to offset zero.
+                piece = segment["text"]
+                cursor = consumed.get(ref, 0)
+                if piece in body:
+                    located = (0, len(piece))
+                else:
+                    pos = piece.find(body, cursor)
+                    located = (pos, pos + len(body)) if pos >= 0 else None
+                if located is not None:
+                    consumed[ref] = located[1]
+            else:
+                located = _find_piece_range(segment, body)
             if located is None:
                 start = int(segment["char_start"])
                 end = int(segment["char_end"])
@@ -201,6 +216,8 @@ def chunk_document(
                 end = int(segment["char_start"]) + located[1]
                 quality.append("exact")
             span = _make_span(segment, start, end, line_starts)
+            if settings.cloud:
+                span["offset_quality"] = quality[-1]
             if not spans or spans[-1] != span:
                 spans.append(span)
         if not spans:
@@ -216,11 +233,7 @@ def chunk_document(
             + hashlib.sha256(contextual.encode("utf8")).hexdigest()[:12]
         )
         pages = sorted(
-            {
-                int(span["page"])
-                for span in spans
-                if span.get("page") is not None
-            }
+            {int(span["page"]) for span in spans if span.get("page") is not None}
         )
         locator = {
             "spans": spans,
@@ -245,3 +258,79 @@ def chunk_document(
     if anomalies:
         log.debug("Chunk anomalies document=%s %s", document["document_id"], anomalies)
     return chunks
+
+
+def _cloud_chunks(document, settings):
+    """Keep page/heading boundaries and cap serialized UTF-8, independently of model BPE."""
+    from itertools import groupby
+
+    from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
+    from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
+    from docling_core.types.doc import DoclingDocument
+    from docling_core.types.doc.labels import DocItemLabel
+
+    class Bytes(BaseTokenizer):
+        budget: int
+
+        def count_tokens(self, text):
+            return len(text.encode("utf8"))
+
+        def get_max_tokens(self):
+            return self.budget
+
+        def get_tokenizer(self):
+            return self.count_tokens
+
+        def __call__(self, text, **kwargs):
+            return {"input_ids": text.encode("utf8")}
+
+    def boundary(x):
+        return x["locator"].get("page"), tuple(x.get("heading_path", []))
+
+    result = []
+    for (_, heads), segments in groupby(document["segments"], key=boundary):
+        doc = DoclingDocument(name=document["document_id"])
+        parent = None
+        for i, h in enumerate(heads):
+            parent = doc.add_heading(text=h, level=i + 1, parent=parent)
+        mapped = []
+        for seg in segments:
+            item = doc.add_text(
+                label=DocItemLabel.TEXT, text=seg["text"], parent=parent
+            )
+            mapped.append(dict(seg, item_ref=str(item.self_ref)))
+        budget = min(6000, settings.rag_chunk_max_tokens * 3)
+        for _ in range(3):
+            counter = Bytes(budget=budget)
+            hybrid = HybridChunker(
+                tokenizer=counter,
+                serializer_provider=_TraversingChunkingProvider(),
+                merge_peers=True,
+                repeat_table_header=True,
+            )
+            rows = chunk_document(
+                dict(document, segments=mapped, docling=doc),
+                settings,
+                tokenizer=counter,
+                chunker=hybrid,
+            )
+            if rows and all(
+                r["token_count"] <= 8000 and len(r["locator"]["spans"]) <= 100
+                for r in rows
+            ):
+                break
+            budget //= 2
+        else:
+            raise ChunkingError("分块超限或缺少定位，请缩短标题、拆分长段")
+        for row in rows:
+            i = len(result)
+            if i >= settings.rag_max_chunks:
+                raise ChunkingError("分块数量超限")
+            row["chunk_index"] = i
+            row["chunk_id"] = (
+                f"{document['document_id']}-{i:04d}-"
+                + hashlib.sha256(row["text"].encode()).hexdigest()[:12]
+            )
+            row["locator"]["token_count_unit"] = "utf8_bytes_upper_bound"
+            result.append(row)
+    return result

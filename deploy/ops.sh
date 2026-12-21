@@ -9,7 +9,11 @@ envfile=$base/.env
 export RELEASE
 RELEASE=$(cat ../VERSION)
 [[ $RELEASE =~ ^[0-9a-f]{40}$ ]]
-dc() { docker compose --env-file "$envfile" -f compose.yaml "$@"; }
+profiles=()
+if [[ -f "$envfile" ]] && grep -Eq '^POR_ENABLE_RAG=(true|1)$' "$envfile"; then
+    profiles=(--profile rag)
+fi
+dc() { docker compose "${profiles[@]}" --env-file "$envfile" -f compose.yaml "$@"; }
 case ${1:-} in
   init)
     # Interactive once. Never print secrets or put them in command arguments.
@@ -45,6 +49,12 @@ case ${1:-} in
     install -d -m 755 "$web" "$web/$RELEASE"
     cp -R ../dist/. "$web/$RELEASE/"
     chmod -R u=rwX,go=rX "$web/$RELEASE"
+    if (( ${#profiles[@]} == 0 )); then dc --profile rag stop worker; fi
+    dc up -d --wait --wait-timeout 150 db
+    if (( ${#profiles[@]} )); then
+      dc stop worker
+      dc run --rm --no-deps worker python -m por.rag.worker init
+    fi
     dc up -d --wait --wait-timeout 150
     # Warm up the existing lazy table initialization without putting the token in argv.
     printf 'Authorization: Bearer %s\n' "$token" |
@@ -67,8 +77,10 @@ case ${1:-} in
     dir="$base/backups/$(date -u +%Y%m%dT%H%M%SZ)"
     mkdir -p "$base/backups"
     mkdir "$dir"
-    dc stop api
-    trap 'dc start api' EXIT
+    services=(api)
+    if dc --profile rag ps --status running --services | grep -qx worker; then services+=(worker); fi
+    dc --profile rag stop "${services[@]}"
+    trap 'dc --profile rag start "${services[@]}"' EXIT
     dc exec -T db pg_dump -U postgres -Fc growagent > "$dir/db.dump"
     dc exec -T db pg_restore -l < "$dir/db.dump" >/dev/null
     tar -C "$base" -czf "$dir/workspace.tgz" workspace

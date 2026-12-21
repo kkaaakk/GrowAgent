@@ -15,10 +15,11 @@ $env:VITE_API_TOKEN = ''
 npm --prefix frontend ci --no-audit --no-fund
 npm --prefix frontend run build
 docker build --platform linux/amd64 -f deploy/Dockerfile -t "growagent:$sha" .
-docker pull --platform linux/amd64 postgres:17-alpine
+if (-not (docker image ls -q postgres:17-alpine)) { docker pull --platform linux/amd64 postgres:17-alpine }
+if ((docker image inspect postgres:17-alpine --format '{{.Os}}/{{.Architecture}}') -ne 'linux/amd64') { throw 'Expected linux/amd64 postgres:17-alpine' }
 docker save -o "$out/images.tar" "growagent:$sha" postgres:17-alpine
 Copy-Item frontend/dist "$out/" -Recurse -Force
-foreach ($name in 'compose.yaml','init.sql','nginx.conf','ops.sh','env.example','README.md') {
+foreach ($name in 'compose.yaml','init.sql','nginx.conf','ops.sh','env.example','README.md','CLOUD_RAG.md') {
     Copy-Item "deploy/$name" "$out/deploy/"
 }
 [IO.File]::WriteAllText("$PWD/$out/VERSION", "$sha`n")

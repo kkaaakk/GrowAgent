@@ -97,6 +97,7 @@ _documents = Table(
     Column("is_seed", Boolean, nullable=False, server_default=false()),
     Column("processing_status", String(16), nullable=False, server_default="pending"),
     Column("processing_error", String(2000)),
+    Column("indexed_version", String(64)),
     Column("parsed_text", Text),
     Column("chunk_count", Integer, nullable=False, server_default="0"),
     Column("indexed_at", DateTime(timezone=True)),
@@ -255,6 +256,15 @@ def _prepare(engine: Engine) -> None:
         # Bring a Phase 02 table up to the personal asset contract. Every
         # statement is idempotent so a shared development database keeps working.
         statements = (
+            "ALTER TABLE por_app.knowledge_documents ADD COLUMN IF NOT EXISTS indexed_version VARCHAR(64)",
+            # No FK: a tombstone must survive deletion of its parent.
+            """CREATE TABLE IF NOT EXISTS por_app.rag_jobs (
+                document_id VARCHAR(128) PRIMARY KEY, user_id VARCHAR(128) NOT NULL,
+                version VARCHAR(64) NOT NULL, generation VARCHAR(32) NOT NULL,
+                action TEXT NOT NULL, attempts INT NOT NULL DEFAULT 0,
+                due TIMESTAMPTZ NOT NULL DEFAULT NOW(), digest TEXT, vectors BYTEA
+            )""",
+            "ALTER TABLE por_app.rag_jobs ADD COLUMN IF NOT EXISTS parse_id TEXT",
             "ALTER TABLE por_app.knowledge_documents "
             "ADD COLUMN IF NOT EXISTS user_id VARCHAR(128)",
             "ALTER TABLE por_app.knowledge_documents "
@@ -297,19 +307,19 @@ def _document(
     return dict(row)
 
 
-def _document(
-    db: Connection, document_id: str, user_id: str, *, lock: str | None = None
-) -> dict:
-    statement = select(_documents).where(
-        _documents.c.document_id == document_id,
-        _documents.c.user_id == user_id,
+def enqueue(db, owner, doc, version, action="index"):
+    db.execute(
+        text("""
+        INSERT INTO por_app.rag_jobs(document_id,user_id,version,generation,action)
+        VALUES(:doc,:owner,:version,:generation,:action)
+        ON CONFLICT(document_id) DO UPDATE SET version=excluded.version,
+        generation=excluded.generation,action=excluded.action,attempts=0,due=now(),
+        digest=null,vectors=null,parse_id=null
+    """),
+        dict(
+            doc=doc, owner=owner, version=version, generation=uuid4().hex, action=action
+        ),
     )
-    if lock:
-        statement = statement.with_for_update(read=lock == "read")
-    row = db.execute(statement).mappings().one_or_none()
-    if row is None:
-        raise DocumentNotFound("Knowledge document not found.")
-    return dict(row)
 
 
 class KnowledgeDocuments:
@@ -339,13 +349,64 @@ class KnowledgeDocuments:
         return cls(
             database_engine(),
             LocalStorage(seed_root),
-            positive_env("POR_KNOWLEDGE_MAX_BYTES", DEFAULT_MAX_BYTES),
+            configured.rag_max_bytes
+            if configured.cloud
+            else positive_env("POR_KNOWLEDGE_MAX_BYTES", DEFAULT_MAX_BYTES),
             settings=configured,
             workspace=Workspace.get(configured),
         )
 
     def prepare(self) -> None:
         _prepare(self.engine)
+
+    @property
+    def cloud_version(self):
+        return (
+            self.settings.rag_version if self.settings and self.settings.cloud else None
+        )
+
+    def _visible(self, row):
+        value = _public(row)
+        if (
+            value["processing_status"] == STATUS_READY
+            and value["indexed_version"] != self.cloud_version
+        ):
+            value.update(
+                processing_status=STATUS_PENDING, chunk_count=0, indexed_at=None
+            )
+        return value
+
+    def request_index(self, owner, doc, *, backfill=False):
+        self.prepare()
+        if not self.cloud_version or not self.settings.rag_enabled:
+            raise DocumentConflict("Cloud indexing disabled")
+        with self.engine.begin() as db:
+            row = _document(db, doc, owner, lock="write")
+            if row["is_seed"]:
+                raise DocumentConflict("Protected seed")
+            active = db.scalar(
+                text(
+                    "SELECT version FROM por_app.rag_jobs WHERE document_id=:doc AND action='index'"
+                ),
+                {"doc": doc},
+            )
+            if active == self.cloud_version or (
+                backfill
+                and self._visible(row)["processing_status"]
+                in (STATUS_READY, STATUS_FAILED)
+            ):
+                return False
+            enqueue(db, owner, doc, self.cloud_version)
+            db.execute(
+                update(_documents)
+                .where(_documents.c.document_id == doc)
+                .values(
+                    processing_status=STATUS_PENDING,
+                    processing_error=None,
+                    updated_at=func.now(),
+                )
+            )
+            return True
 
     def storage_for(self, user_id: str | None) -> LocalStorage:
         if user_id is None:
@@ -441,17 +502,23 @@ class KnowledgeDocuments:
                     if row is not None:
                         storage.write(storage_path, content)
                         stored = True
+                        if user_id and self.cloud_version and self.settings.rag_enabled:
+                            enqueue(db, user_id, document_id, self.cloud_version)
                         break
 
                     if user_id is not None:
-                        existing = db.execute(
-                            select(_documents)
-                            .where(
-                                _documents.c.user_id == user_id,
-                                _documents.c.sha256 == digest,
+                        existing = (
+                            db.execute(
+                                select(_documents)
+                                .where(
+                                    _documents.c.user_id == user_id,
+                                    _documents.c.sha256 == digest,
+                                )
+                                .with_for_update(read=True)
                             )
-                            .with_for_update(read=True)
-                        ).mappings().first()
+                            .mappings()
+                            .first()
+                        )
                         if existing is not None:
                             row = existing
                             duplicate = True
@@ -575,7 +642,7 @@ class KnowledgeDocuments:
                 .all()
             )
         return {
-            "items": [_public(row) for row in rows],
+            "items": [self._visible(row) for row in rows],
             "total": total,
             "page": page,
             "page_size": page_size,
@@ -584,7 +651,7 @@ class KnowledgeDocuments:
     def get(self, user_id: str, document_id: str) -> dict:
         self.prepare()
         with self.engine.connect() as db:
-            return _public(_document(db, document_id, user_id))
+            return self._visible(_document(db, document_id, user_id))
 
     def status(self, user_id: str, document_id: str) -> dict:
         row = self.get(user_id, document_id)
@@ -657,13 +724,28 @@ class KnowledgeDocuments:
         document_id: str,
         parsed_text: str,
         chunks: list[dict],
+        *,
+        generation: str | None = None,
     ) -> dict:
         self.prepare()
         with self.engine.begin() as db:
             _document(db, document_id, user_id, lock="write")
-            db.execute(
-                delete(_chunks).where(_chunks.c.document_id == document_id)
-            )
+            if self.cloud_version:
+                if (
+                    not generation
+                    or not db.execute(
+                        text("""DELETE FROM por_app.rag_jobs
+                    WHERE document_id=:doc AND generation=:generation AND version=:version
+                    AND action='index'"""),
+                        dict(
+                            doc=document_id,
+                            generation=generation,
+                            version=self.cloud_version,
+                        ),
+                    ).rowcount
+                ):
+                    raise DocumentConflict("Stale document task")
+            db.execute(delete(_chunks).where(_chunks.c.document_id == document_id))
             if chunks:
                 db.execute(
                     insert(_chunks).values(
@@ -686,6 +768,7 @@ class KnowledgeDocuments:
                 .where(_documents.c.document_id == document_id)
                 .values(
                     processing_status=STATUS_READY,
+                    indexed_version=self.cloud_version,
                     processing_error=None,
                     parsed_text=parsed_text,
                     chunk_count=len(chunks),
@@ -707,6 +790,13 @@ class KnowledgeDocuments:
                     raise DocumentConflict(
                         "Seed documents are protected by the frozen benchmark."
                     )
+                active = db.scalar(
+                    text("SELECT version FROM por_app.rag_jobs WHERE document_id=:doc"),
+                    {"doc": document_id},
+                )
+                version = active or row["indexed_version"]
+                if version:
+                    enqueue(db, user_id, document_id, version, "delete")
                 path = row["storage_path"]
                 db.execute(
                     delete(_documents).where(_documents.c.document_id == document_id)
@@ -774,6 +864,7 @@ class KnowledgeDocuments:
                         _documents.c.user_id == user_id,
                         _documents.c.processing_status == STATUS_READY,
                         _documents.c.document_id.in_(document_ids),
+                        _documents.c.indexed_version == self.cloud_version,
                     )
                 )
                 .mappings()

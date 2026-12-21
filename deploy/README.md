@@ -1,10 +1,12 @@
 # GrowAgent 单机部署与值守
 
+在现有公网实例上更新 RAG 前请先阅读 [云端部署交接](CLOUD_RAG.md)。以下首次安装说明仅适用于空实例。
+
 适用 Ubuntu 24.04 amd64、宿主机 Nginx 1.24、Docker 29 和 Compose v2.40。所有服务器命令用 root shell 执行，先核对 SSH 主机指纹。默认仅通过 SSH 隧道使用。无需外部镜像仓库、常驻开发机、Node、宿主机 Python、Milvus 或额外端口。
 
 ## 制作与传输
 
-从干净的 GrowAgent 提交根目录执行 `pwsh -NoProfile -File deploy/package.ps1`（PowerShell 7.4+、Node 22+、npm、tar、Docker Linux amd64，需要可访问 Docker Hub 和 PyPI 的构建机）。脚本使用 npm ci 和 Vite 正式构建，固定同源 /api、VITE_USE_MOCKS=false、VITE_PROXY_AUTH=true。Docker 多阶段构建使用 Python 3.11 slim、uv 0.11.24 和 uv.lock，仅同步基础 wheel，直接从 /app/src 导入 por。基础镜像标签会更新，复用已校验的同一份归档才能保证镜像完全一致。不要在生产主机上构建。
+从干净的 GrowAgent 提交根目录执行 `pwsh -NoProfile -File deploy/package.ps1`（PowerShell 7.4+、Node 22+、npm、tar、Docker Linux amd64，需要可访问 Docker Hub 和 PyPI 的构建机）。脚本使用 npm ci 和 Vite 正式构建，固定同源 /api、VITE_USE_MOCKS=false、VITE_PROXY_AUTH=true。Docker 多阶段构建使用 Python 3.11 slim、uv 0.11.24 和 uv.lock，同步基础和 cloud 轻量组 wheel，直接从 /app/src 导入 por。基础镜像标签会更新，复用已校验的同一份归档才能保证镜像完全一致。不要在生产主机上构建。
 
 输出 `.tmp/releases/<完整 SHA>.tar` 和同名目录，包含 VERSION、SHA256SUMS、images.tar（growagent:SHA 和 postgres:17-alpine）、dist、deploy。保留外层 SHA256，独立安全传递给操作者。不要上传工作目录、.env、个人资料、开发库或本地测试数据。归档中无生产凭据。上传示例（构建机 PowerShell）：
 
@@ -44,7 +46,7 @@ init 仅运行一次，交互隐藏输入中国大陆百炼 Key 和 demo 的独�
 | DASHSCOPE_API_KEY、POR_MODEL、POR_ROUTER_MODEL、POR_SUMMARY_MODEL、POR_MEMORY_MODEL | 百炼业务 qwen-plus，路由、摘要、记忆合并用 qwen-flash。供应商默认 dashscope，超时 90 秒，Memory 也需要百炼 |
 | POR_MAX_MODEL_CALLS、POR_MAX_TOOL_CALLS、POR_MAX_SEARCH_CALLS、POR_TOKEN_LIMIT | 同一 Run 的业务模型、工具、搜索次数与已结算 Token 准入阈值。默认 16、16、4、80000。包括路由、摘要及委派。提交后的 Memory 单列用量，在途调用可能超阈值。另在供应商处设可用额度和费用提醒 |
 | POR_ENABLE_TAVILY、TAVILY_API_KEY | 默认禁用。启用需独立搜索密钥并接受查询外发 |
-| 固定配置 | RELEASE 取 VERSION。API_PORT 默认 8000，WORKSPACE 默认 /srv/growagent/workspace，生产保持原值以匹配站点、备份。POR_DATABASE_URL 由 DB_PASSWORD 组装，POR_DB_POOL_SIZE=2、POR_DB_MAX_OVERFLOW=3 限制同步池，异步会话继续 NullPool。POR_ENABLE_MEMORY=true、POR_ENABLE_RAG=false、POR_WORKSPACE_DIR=/workspace。禁用 SDK tracing，限制数值库线程 |
+| 固定配置 | RELEASE 取 VERSION。API_PORT 默认 8000，WORKSPACE 默认 /srv/growagent/workspace，生产保持原值以匹配站点、备份。POR_DATABASE_URL 由 DB_PASSWORD 组装，POR_DB_POOL_SIZE=2、POR_DB_MAX_OVERFLOW=3 限制同步池，异步会话继续 NullPool。POR_ENABLE_MEMORY=true、POR_ENABLE_RAG 默认 false、POR_WORKSPACE_DIR=/workspace。禁用 SDK tracing，限制数值库线程 |
 
 install 校验、docker load、创建 10001:10001 模式 0700 的工作区，执行 `docker compose --env-file /srv/growagent/.env -f compose.yaml up -d --wait --wait-timeout 150`（包装器导出 RELEASE），用已认证 /sessions 预热建表。空卷先由官方入口创建 growagent 数据库，init.sql 创建非超级用户并授予库所有权。健康检查实际以应用角色登录。Store.prepare 使用 PostgreSQL 锁、create_all、ensure_columns 和 SDK 初始化，知识表在首个资料请求创建。已有卷不会重跑 init.sql。
 

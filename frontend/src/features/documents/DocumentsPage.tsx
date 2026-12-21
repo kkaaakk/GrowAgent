@@ -136,6 +136,7 @@ export function DocumentsPage() {
 
   const retry = async (doc: KnowledgeDocument) => {
     if (reprocessingId) return;
+    if (!window.confirm("确认处理这份资料？云端模式会将文本发送至百炼和向量库。")) return;
     setReprocessingId(doc.document_id);
     try {
       const updated = await reprocessDocument(doc.document_id);
@@ -509,7 +510,7 @@ function UploadDialog({
         <DialogHeader>
           <DialogTitle>上传个人资料</DialogTitle>
           <DialogDescription>
-            支持 PDF、DOCX、PPTX、Markdown、TXT、JSON、PNG/JPEG。{rag ? "上传后将同步解析和索引。" : "仅保存原件。"}
+            支持 PDF、DOCX、PPTX、Markdown、TXT、JSON、PNG/JPEG。{rag ? "上传后将建立索引。云端模式会将文本发送至百炼和向量库。" : "仅保存原件。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -583,7 +584,7 @@ function UploadDialog({
             <div className="flex items-start gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
               <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
               <p>
-                {rag ? "正在上传并解析索引…" : "正在上传原件…"}
+                {rag ? "正在上传…" : "正在上传原件…"}
               </p>
             </div>
           )}
@@ -622,6 +623,8 @@ function DocumentDetailDialog({
   const detailQuery = useQuery({
     queryKey: ["document", documentId],
     queryFn: () => getDocument(documentId),
+    refetchInterval: ({ state }) =>
+      rag && ["pending", "processing"].includes(state.data?.processing_status ?? "") ? 2500 : false,
     retry: 0,
   });
   const doc = detailQuery.data;

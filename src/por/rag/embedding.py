@@ -132,8 +132,12 @@ _RERANKER_KEY: tuple | None = None
 _LOAD_LOCK = threading.Lock()
 
 
-def embedder(settings: Settings) -> BgeM3Embedder:
+def embedder(settings: Settings):
     global _EMBEDDER, _EMBEDDER_KEY
+    if settings.cloud:
+        from por.rag.bailian import cloud_embedder
+
+        return cloud_embedder(settings)
     key = (
         settings.rag_embedding_path,
         settings.rag_embedding_device,

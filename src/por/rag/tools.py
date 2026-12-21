@@ -38,9 +38,7 @@ def _source(result: dict) -> str:
         parts.append(f"章节 {section}")
     spans = locator.get("spans") or []
     if spans:
-        parts.append(
-            f"字符 {spans[0].get('char_start')}-{spans[-1].get('char_end')}"
-        )
+        parts.append(f"字符 {spans[0].get('char_start')}-{spans[-1].get('char_end')}")
     parts.append(f"chunk {result.get('chunk_id', '')}")
     return " · ".join(str(part) for part in parts)
 
@@ -55,9 +53,7 @@ def _read_locator(title: str, locator: dict, chunk_id: str | None = None) -> str
         parts.append(f"章节 {section}")
     spans = locator.get("spans") or []
     if spans:
-        parts.append(
-            f"字符 {spans[0].get('char_start')}-{spans[-1].get('char_end')}"
-        )
+        parts.append(f"字符 {spans[0].get('char_start')}-{spans[-1].get('char_end')}")
     elif "offset" in locator:
         parts.append(f"字符 {locator.get('offset')}-{locator.get('end')}")
     if chunk_id:
@@ -86,6 +82,15 @@ async def search_knowledge(
             "search_limit",
             "本次 Run 已检索 3 次。请使用已有证据，直接回答或完成 Wiki 沉淀，不要重复检索。",
         )
+    scope = None
+    if run.attachments:
+        scope = [
+            a["document_id"]
+            for a in run.attachments
+            if a["processing_status"] == "ready"
+        ]
+        if not scope:
+            return _error("attachments_pending", "附件暂不可检索，请等待索引完成或重试")
     from por.rag.service import search_documents
 
     try:
@@ -97,6 +102,7 @@ async def search_knowledge(
                 run.user_id,
                 query,
                 top_k=limit,
+                document_ids=scope,
             )
             records = []
             for result in outcome["results"]:
@@ -113,8 +119,10 @@ async def search_knowledge(
             previews = json.loads(await invocation.collect(records))
     except DocumentError as exc:
         return _error("knowledge_error", str(exc))
-    except Exception as exc:
-        return _error("rag_error", type(exc).__name__)
+    except Exception:
+        return _error(
+            "rag_error", "知识库服务暂不可用，请检查连接或集群是否休眠，稍后重试"
+        )
     rows = []
     for preview, result in zip(previews, outcome["results"], strict=False):
         rows.append(
@@ -164,6 +172,10 @@ async def read_document(
             "retrieval_disabled",
             "Personal knowledge retrieval is disabled for this Run.",
         )
+    if run.attachments and document_id not in {
+        a["document_id"] for a in run.attachments if a["processing_status"] == "ready"
+    }:
+        return _error("out_of_scope", "只能回查本轮指定附件")
     from por.rag.service import read_document as read_personal
 
     try:

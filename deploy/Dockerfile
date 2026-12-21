@@ -3,7 +3,7 @@ WORKDIR /app
 RUN pip install --no-cache-dir uv==0.11.24
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-default-groups --no-install-project --no-build --link-mode=copy
+    uv sync --locked --no-default-groups --group cloud --no-install-project --no-build --link-mode=copy
 
 FROM python:3.11-slim-bookworm
 WORKDIR /app

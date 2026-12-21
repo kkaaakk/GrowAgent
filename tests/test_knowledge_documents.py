@@ -252,7 +252,9 @@ def test_reprocess_and_failed_status(library, monkeypatch):
     document_id = created["document_id"]
 
     def fail(settings, user_id, document_id, *, library=None):
-        library.mark_failed(user_id, document_id, "DocumentProcessingError: embedding failed")
+        library.mark_failed(
+            user_id, document_id, "DocumentProcessingError: embedding failed"
+        )
         raise service.DocumentProcessingError("embedding failed")
 
     monkeypatch.setattr(service, "process_document", fail)
@@ -301,3 +303,78 @@ def test_rejects_invalid_uploads_and_cross_user_paths(library, monkeypatch):
     url = f"{COLLECTION}/{document['document_id']}"
     assert client.get(f"{url}/file").status_code == 503
     assert target.read_bytes() == b"outside"
+
+
+def test_cloud_queue_recovery_deletion_and_backfill(library, monkeypatch):
+    from unittest.mock import Mock
+
+    import numpy as np
+
+    from por.data_platform.documents import (
+        DocumentConflict,
+        DocumentNotFound,
+        KnowledgeDocuments,
+    )
+    from por.rag import embedding, milvus, worker
+
+    pytest.importorskip("docling_core")
+    c, db, _ = library
+    monkeypatch.setenv("POR_ENABLE_RAG", "false")
+    existing = c.post(
+        COLLECTION, files={"file": ("old.txt", b"already uploaded")}
+    ).json()["document_id"]
+    monkeypatch.setenv("POR_ENABLE_RAG", "true")
+    monkeypatch.setenv("POR_RAG_MODE", "cloud")
+    lib = KnowledgeDocuments.from_env()
+    assert not worker.once(lib)
+    content = {"file": ("new.txt", b"new knowledge")}
+    r = c.post(COLLECTION, files=content)
+    doc = r.json()["document_id"]
+    assert r.json()["document"]["processing_status"] == "pending"
+    assert c.post(COLLECTION, files=content).json()["duplicate"]
+    assert not lib.request_index("alice", doc)
+    assert c.get(f"{COLLECTION}/{doc}", headers=BOB).status_code == 404
+    first = worker.claim(lib)
+    assert first["attempts"] == 1 and lib.status("alice", doc)["status"] == "processing"
+    assert c.post(f"{COLLECTION}/{doc}/reprocess").status_code == 409
+    idx = Mock()
+    model = Mock()
+    model.encode_documents.return_value = np.ones((1, 1024), np.float32)
+    monkeypatch.setattr(milvus, "index", lambda s: idx)
+    monkeypatch.setattr(embedding, "embedder", lambda s: model)
+    idx.upsert_document.side_effect = RuntimeError("mock disconnect")
+    assert worker.once(lib)
+    with db.begin() as conn:
+        assert conn.scalar(text("SELECT attempts FROM por_app.rag_jobs")) == 2
+        conn.execute(text("UPDATE por_app.rag_jobs SET due=now()"))
+    idx.upsert_document.side_effect = None
+    assert worker.once(lib)
+    assert lib.status("alice", doc)["status"] == "ready"
+    assert model.encode_documents.call_count == 1
+    assert not lib.request_index("alice", doc, backfill=True)
+    assert lib.request_index("alice", existing, backfill=True)
+    assert not lib.request_index("alice", existing, backfill=True)
+
+    def remove(*args):
+        lib.delete("alice", existing)
+
+    idx.upsert_document.side_effect = remove
+    assert worker.once(lib)
+    with pytest.raises(DocumentNotFound):
+        lib.get("alice", existing)
+    assert worker.once(lib)
+    idx.delete_document.assert_called_once_with("alice", existing)
+    assert not worker.once(lib)
+    assert lib.request_index("alice", doc)
+    with pytest.raises(DocumentConflict):
+        lib.save_processed("alice", doc, "old", [], generation=first["generation"])
+    with db.begin() as guard:
+        guard.execute(text("SELECT pg_advisory_xact_lock(hashtext('por-cloud-rag'))"))
+        assert not worker.once(lib)
+    with db.begin() as conn:
+        conn.execute(text("UPDATE por_app.rag_jobs SET attempts=4"))
+    assert worker.once(lib)
+    assert lib.status("alice", doc)["status"] == "failed"
+    assert (
+        c.post(f"{COLLECTION}/{doc}/reprocess").json()["processing_status"] == "pending"
+    )

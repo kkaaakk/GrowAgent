@@ -35,7 +35,9 @@ class RagError(RuntimeError):
     pass
 
 
-def _documents(settings: Settings, library: KnowledgeDocuments | None) -> KnowledgeDocuments:
+def _documents(
+    settings: Settings, library: KnowledgeDocuments | None
+) -> KnowledgeDocuments:
     return library or KnowledgeDocuments.from_env(settings)
 
 
@@ -46,10 +48,10 @@ def process_document(
     *,
     library: KnowledgeDocuments | None = None,
 ) -> dict:
+    if settings.cloud:
+        raise DocumentProcessingError("Use the cloud worker for indexing.")
     with INGEST_LOCK:
-        return _process_document(
-            settings, user_id, document_id, library=library
-        )
+        return _process_document(settings, user_id, document_id, library=library)
 
 
 def _process_document(
@@ -92,13 +94,13 @@ def _process_document(
         chunks = chunk_document(document, settings)
         if not chunks:
             raise ParseError("No token-bearing chunks were produced.")
-        vectors = embedder(settings).encode_documents([chunk["text"] for chunk in chunks])
+        vectors = embedder(settings).encode_documents(
+            [chunk["text"] for chunk in chunks]
+        )
         index_info = index(settings).upsert_document(
             user_id, document_id, file_type, chunks, vectors
         )
-        status = documents.save_processed(
-            user_id, document_id, parsed["text"], chunks
-        )
+        status = documents.save_processed(user_id, document_id, parsed["text"], chunks)
         return {
             "status": status,
             "parse_method": parsed["method"],
@@ -141,6 +143,8 @@ def reindex_document(
     library: KnowledgeDocuments | None = None,
 ) -> dict:
     """Rebuild one document's vectors from PostgreSQL without reparsing."""
+    if settings.cloud:
+        raise DocumentProcessingError("Use the cloud worker for indexing.")
     documents = _documents(settings, library)
     row = documents.get(user_id, document_id)
     if row["processing_status"] != STATUS_READY:
@@ -161,10 +165,16 @@ def search_documents(
     *,
     top_k: int | None = None,
     candidate_k: int | None = None,
+    document_ids: list[str] | None = None,
     library: KnowledgeDocuments | None = None,
 ) -> dict:
     documents = _documents(settings, library)
+    if not settings.rag_enabled:
+        raise RagError("Personal retrieval disabled")
     started = perf_counter()
+    if settings.cloud:
+        # Validate availability before sending the question to a metered service.
+        index(settings).ensure_collection(create=False)
     embed_started = perf_counter()
     query_vector = embedder(settings).encode_query(query)
     embedding_ms = round((perf_counter() - embed_started) * 1000, 3)
@@ -174,6 +184,7 @@ def search_documents(
         query,
         candidate_k=candidate_k,
         rrf_k=settings.rag_rrf_k,
+        document_ids=document_ids,
     )
     validate_started = perf_counter()
     hits = outcome["results"]
@@ -183,6 +194,8 @@ def search_documents(
     chunk_rows = documents.chunk_rows(sorted({hit["chunk_id"] for hit in hits}))
     results = []
     for hit in hits:
+        if document_ids is not None and hit["document_id"] not in document_ids:
+            continue
         document = ready.get(hit["document_id"])
         chunk = chunk_rows.get(hit["chunk_id"])
         if document is None or chunk is None:
@@ -320,6 +333,8 @@ def cleanup_user_index(
     return {"scanned": len(stored), "removed": len(stale)}
 
 
-def stats(settings: Settings, user_id: str, *, library: KnowledgeDocuments | None = None) -> dict:
+def stats(
+    settings: Settings, user_id: str, *, library: KnowledgeDocuments | None = None
+) -> dict:
     documents = _documents(settings, library)
     return {"ready_documents": documents.count_ready(user_id)}

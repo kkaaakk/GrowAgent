@@ -18,9 +18,7 @@ def invocation(tmp_path):
         workspace_dir=str(tmp_path),
         rag_enabled=True,
     )
-    value = Invocation(
-        RunMemory(str(uuid4()), settings, "alice", str(uuid4()))
-    )
+    value = Invocation(RunMemory(str(uuid4()), settings, "alice", str(uuid4())))
 
     async def collect(items):
         value.grant([item.id for item in items])
@@ -152,3 +150,33 @@ def test_read_document_pages_and_rejects_unknown_owner(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "read_document", missing)
     denied = call(tools.read_document, value, document_id="other")
     assert denied["error"] == "not_found"
+
+
+def test_attachments_scope_and_cloud_failure(tmp_path, monkeypatch):
+    value = invocation(tmp_path)
+    value.memory.attachments = [{"document_id": "one", "processing_status": "pending"}]
+    calls = []
+
+    def search(*args, **kwargs):
+        calls.append(kwargs["document_ids"])
+        raise TimeoutError("private detail")
+
+    monkeypatch.setattr(service, "search_documents", search)
+    assert (
+        call(tools.search_knowledge, value, query="test")["error"]
+        == "attachments_pending"
+    )
+    assert not calls
+    value.memory.attachments[0]["processing_status"] = "ready"
+    err = call(tools.search_knowledge, value, query="test")
+    assert err["error"] == "rag_error" and "private detail" not in str(err)
+    assert calls == [["one"]]
+    assert (
+        call(tools.read_document, value, document_id="two")["error"] == "out_of_scope"
+    )
+    value.memory.retrieval_personal = False
+    assert (
+        call(tools.search_knowledge, value, query="test")["error"]
+        == "retrieval_disabled"
+    )
+    assert len(calls) == 1

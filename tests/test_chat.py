@@ -43,19 +43,26 @@ class Provider:
         if value == "block":
             self.started.set()
             await asyncio.Event().wait()
-        msg = dict(role="assistant", content=value)
         finish = "stop"
-        if isinstance(value, list):
+        calls = None
+        if isinstance(value, dict):
+            msg = dict(role="assistant", content=value.get("content"))
+            calls = value.get("tools")
+        elif isinstance(value, list):
+            msg = dict(role="assistant", content=None)
+            calls = value
+        else:
+            msg = dict(role="assistant", content=value)
+        if calls is not None:
             finish = "tool_calls"
             msg.update(
-                content=None,
                 tool_calls=[
                     dict(
                         id="call_" + name,
                         type="function",
                         function=dict(name=name, arguments=json.dumps(args)),
                     )
-                    for name, args in value
+                    for name, args in calls
                 ],
             )
         meta = dict(id="fixture", model=body["model"], created=100)
@@ -110,8 +117,9 @@ def database():
 
 
 @pytest.fixture
-def service(monkeypatch, database):
+def service(monkeypatch, database, tmp_path):
     monkeypatch.setenv("POR_DATABASE_URL", database)
+    monkeypatch.setenv("POR_WORKSPACE_DIR", str(tmp_path / "workspace"))
     monkeypatch.setenv(
         "POR_API_TOKENS",
         json.dumps(
@@ -373,3 +381,50 @@ def test_memories_are_model_input_only(service, monkeypatch):
         names(p.requests[1])
     )
     assert "喜欢几何" not in c.get(f"/sessions/{sid}/history").text
+
+
+def test_wiki_write_does_not_preempt_streamed_answer(service):
+    c, sid, p = service
+    answer = "星港计划由数智中心发起，平台架构师为顾清。"
+    note = "✅ 已成功创建 Wiki 页面 wiki/star_port.md，后续可随时查阅。"
+    page = (
+        "---\ntitle: 星港计划\nsummary: 平台架构师\n---\n\n"
+        "# 星港计划\n\n由数智中心发起，平台架构师为顾清。\n"
+    )
+    p.responses = [
+        '{"route":"manager"}',
+        {
+            "content": answer,
+            "tools": [("write_file", {"path": "wiki/star_port.md", "content": page})],
+        },
+        note,
+    ]
+    events = frames(c.post("/chat", json=body(sid, "把星港计划的结论整理到 Wiki", True)))
+    deltas = [d["text"] for k, d in events if k == "delta"]
+    assert "".join(deltas) == answer
+    assert not any("Wiki 页面" in delta for delta in deltas)
+    assert not any(kind == "reset" for kind, _ in events)
+    done = events[-1][1]
+    assert events[-1][0] == "done" and done["answer"] == answer
+    assert done["wiki_updates"][0]["path"] == "star_port.md"
+    history = c.get(f"/sessions/{sid}/history").json()
+    assert [m["content"] for m in history if m["role"] == "assistant"] == [answer]
+    assert c.get("/wiki/pages/star_port.md").status_code == 200
+
+
+def test_streamed_citations_match_final_answer_and_history(service):
+    c, sid, p = service
+    p.responses = ['{"route":"learning"}', "HTTP 缓存是复用响应的机制 [KB-3f9a1c2b]。"]
+    events = frames(c.post("/chat", json=body(sid, "什么是 HTTP 缓存？", True)))
+    visible = ""
+    for kind, data in events:
+        if kind == "reset":
+            visible = ""
+        elif kind == "delta":
+            visible += data["text"]
+    done = events[-1][1]
+    assert done["answer"] == visible == "HTTP 缓存是复用响应的机制 。"
+    assert "3f9a1c2b" not in done["answer"]
+    assert done["citations"] == {"cited": [], "invalid": ["kb-3f9a1c2b"]}
+    history = c.get(f"/sessions/{sid}/history").json()
+    assert history[-1]["content"] == done["answer"]

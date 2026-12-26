@@ -1,6 +1,7 @@
 """Provider connection and physical model call admission and settlement."""
 
 import os
+from dataclasses import replace
 
 from agents import ModelResponse, OpenAIChatCompletionsModel
 from openai import AsyncOpenAI
@@ -38,19 +39,48 @@ def model_client(settings: Settings) -> AsyncOpenAI:
 
 class MeteredChatModel(OpenAIChatCompletionsModel):
     def __init__(
-        self, client: AsyncOpenAI, model: str, shared: budget.Budget, component: str
+        self,
+        client: AsyncOpenAI,
+        model: str,
+        shared: budget.Budget,
+        component: str,
+        run=None,
     ):
         super().__init__(model=model, openai_client=client)
         self.shared = shared
         self.component = component
+        self.run = run
+
+    def _forced(self, args, kwargs):
+        """On a retrieval-guard retry, require a tool call for the first steps."""
+        run = self.run
+        if (
+            run is None
+            or not run.retrieval_forced
+            or run.knowledge_calls > 0
+            or run.forced_calls >= 2
+        ):
+            return args, kwargs
+        if "model_settings" in kwargs and kwargs["model_settings"] is not None:
+            run.forced_calls += 1
+            kwargs = {
+                **kwargs,
+                "model_settings": replace(kwargs["model_settings"], tool_choice="required"),
+            }
+        elif len(args) >= 3 and args[2] is not None:
+            run.forced_calls += 1
+            args = (*args[:2], replace(args[2], tool_choice="required"), *args[3:])
+        return args, kwargs
 
     async def get_response(self, *args, **kwargs) -> ModelResponse:
         async with self.shared.call(self.component) as usage:
+            args, kwargs = self._forced(args, kwargs)
             response = await super().get_response(*args, **kwargs)
             usage.update(budget.tokens(response.raw_usage))
             return response
 
     async def stream_response(self, *args, **kwargs):
+        args, kwargs = self._forced(args, kwargs)
         async with self.shared.call(self.component) as usage:
             async for event in super().stream_response(*args, **kwargs):
                 if event.type in (

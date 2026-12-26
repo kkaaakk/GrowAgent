@@ -55,7 +55,7 @@ async def storage_error(_request, error: StorageError):
 def _process(library: KnowledgeDocuments, owner: str, document_id: str) -> dict:
     """Run the real pipeline synchronously and return the authoritative row."""
     settings = library.settings or Settings.from_env()
-    if not settings.rag_enabled:
+    if not settings.rag_enabled or settings.cloud:
         return library.get(owner, document_id)
 
     from por.rag.service import DocumentProcessingError
@@ -147,9 +147,7 @@ def get_status(document_id: DocumentId, library: Library, owner: Owner) -> dict:
 
 
 @router.post("/{document_id}/reprocess")
-def reprocess_document(
-    document_id: DocumentId, library: Library, owner: Owner
-) -> dict:
+def reprocess_document(document_id: DocumentId, library: Library, owner: Owner) -> dict:
     row = library.get(owner, document_id)
     if row["is_seed"]:
         raise DocumentConflict("Seed documents are protected by the frozen benchmark.")
@@ -157,6 +155,9 @@ def reprocess_document(
         raise DocumentConflict("The document is already being processed.")
     if not (library.settings or Settings.from_env()).rag_enabled:
         raise HTTPException(503, "RAG is disabled.")
+    if (library.settings or Settings.from_env()).cloud:
+        library.request_index(owner, document_id)
+        return library.get(owner, document_id)
     result = _process(library, owner, document_id)
     return result
 
@@ -177,14 +178,19 @@ def get_file(document_id: DocumentId, library: Library, owner: Owner) -> Respons
 
 
 @router.delete("/{document_id}", status_code=204, response_class=Response)
-def delete_document(document_id: DocumentId, library: Library, owner: Owner) -> Response:
+def delete_document(
+    document_id: DocumentId, library: Library, owner: Owner
+) -> Response:
     library.delete(owner, document_id)
-    if not (library.settings or Settings.from_env()).rag_enabled:
-        return
+    settings = library.settings or Settings.from_env()
+    if not settings.rag_enabled or settings.cloud:
+        return Response(status_code=204)
     try:
         from por.rag.service import delete_document_index
 
-        delete_document_index(library.settings or Settings.from_env(), owner, document_id)
+        delete_document_index(
+            library.settings or Settings.from_env(), owner, document_id
+        )
     except Exception as exc:
         # PostgreSQL is authoritative. Search re-validates status, so stale
         # vectors are never returned; the cleanup script can remove them.

@@ -23,6 +23,16 @@ dependencies = [
 ]
 
 [dependency-groups]
+cloud = [
+    "pymilvus==3.0.5",
+    "docling-core==2.110.0",
+    "semchunk==3.2.5",
+    "tree-sitter>=0.25,<0.27",
+    "tree-sitter-python", "tree-sitter-c", "tree-sitter-javascript", "tree-sitter-typescript",
+    "pypdfium2==5.15.2",
+    "defusedxml==0.7.1",
+    "markdown-it-py>=4,<5",
+]
 dev = ["pytest>=8,<9", "ruff>=0.11,<1"]
 memory = ["mem0ai==2.2.1"]
 rag = [

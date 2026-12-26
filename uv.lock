@@ -1062,6 +1062,19 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+cloud = [
+    { name = "defusedxml" },
+    { name = "docling-core" },
+    { name = "markdown-it-py" },
+    { name = "pymilvus" },
+    { name = "pypdfium2" },
+    { name = "semchunk" },
+    { name = "tree-sitter" },
+    { name = "tree-sitter-c" },
+    { name = "tree-sitter-javascript" },
+    { name = "tree-sitter-python" },
+    { name = "tree-sitter-typescript" },
+]
 dev = [
     { name = "pytest" },
     { name = "ruff" },
@@ -1102,6 +1115,19 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+cloud = [
+    { name = "defusedxml", specifier = "==0.7.1" },
+    { name = "docling-core", specifier = "==2.110.0" },
+    { name = "markdown-it-py", specifier = ">=4,<5" },
+    { name = "pymilvus", specifier = "==3.0.5" },
+    { name = "pypdfium2", specifier = "==5.15.2" },
+    { name = "semchunk", specifier = "==3.2.5" },
+    { name = "tree-sitter", specifier = ">=0.25,<0.27" },
+    { name = "tree-sitter-c" },
+    { name = "tree-sitter-javascript" },
+    { name = "tree-sitter-python" },
+    { name = "tree-sitter-typescript" },
+]
 dev = [
     { name = "pytest", specifier = ">=8,<9" },
     { name = "ruff", specifier = ">=0.11,<1" },

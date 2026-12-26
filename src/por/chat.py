@@ -13,10 +13,17 @@ from anyio import CancelScope
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from por import models
-from por.agents import business_agents, business_config, classify, compress
+from por import citations, models
+from por.agents import (
+    WIKI_TOOLS,
+    business_agents,
+    business_config,
+    classify,
+    compress,
+    needs_personal_evidence,
+    prior_personal_evidence,
+)
 from por.budget import BudgetExceeded
-from por.citations import resolve
 from por.db import runs
 from por.events import frame
 from por.harness import HOOKS, Invocation
@@ -34,6 +41,38 @@ NO_SAVE = re.compile(
     r"(不要|不用|别|无需|不需要|甭).{0,10}(保存|记录|写入|沉淀|整理|创建|更新|记)"
     r"|(本轮|这次).{0,8}(不要|不用|别).{0,8}(保存|记录|沉淀)",
     re.IGNORECASE,
+)
+# A text produced after a Wiki write is auxiliary when it announces the save
+# instead of answering the user. Only a real answer should become final output.
+WIKI_NOTICE = re.compile(
+    r"(?:保存|沉淀|创建|更新|写入|整理|记录).{0,14}(?:wiki|页面|笔记)"
+    r"|(?:wiki|页面).{0,14}(?:已|成功|创建|更新|保存|写入|沉淀)"
+    r"|已(?:经)?(?:成功)?(?:为你|帮你)?(?:保存|创建|更新|写入|沉淀)"
+    r"|(?:保存|写入|沉淀)(?:到|至)?\s*wiki",
+    re.IGNORECASE,
+)
+WIKI_PREAMBLE = re.compile(
+    r"^(?:好的|好|嗯|明白)?[，,。.！!\s]*(?:"
+    r"未找到[^。\n]{0,36}(?:wiki|页面|笔记)"
+    r"|(?:我)?(?:先|将|会|来|正在|马上|现在|这就)?[^。\n]{0,16}"
+    r"(?:新建|创建|写入|保存|沉淀|更新|整理|查找)[^。\n]{0,28}(?:wiki|页面|笔记)"
+    r")",
+    re.IGNORECASE,
+)
+WIKI_ACTIVITY = re.compile(
+    r"(?:wiki|页面|笔记).{0,16}(?:新建|创建|写入|保存|更新|整理|沉淀|查找)"
+    r"|(?:新建|创建|写入|保存|更新|整理|沉淀|查找).{0,16}(?:wiki|页面|笔记)"
+    r"|(?:未|没有?)(?:在|找到|看到)[^。\n]{0,28}(?:wiki|页面|笔记)",
+    re.IGNORECASE,
+)
+WIKI_FAILURE = re.compile(r"失败|未能|无法(?:保存|写入|创建)|未保存|没有保存|未写入|出错")
+PROCESS_NOTE = re.compile(
+    r"^(?:好的|好|嗯)?[，,。\s]*(?:我)?(?:需要|先|将|会|来|正在|马上|现在|让我)"
+    r"[^。\n]{0,24}(?:检索|查找|搜索|查看|读取|确认|整理|新建|创建|写入|保存|沉淀|更新)",
+    re.IGNORECASE,
+)
+ACK_ONLY = re.compile(
+    r"^(?:好的|好|嗯|明白|收到|已保存|保存成功|已完成|完成|ok)[。.!！\s]*$", re.I
 )
 
 
@@ -64,53 +103,237 @@ class Chat(BaseModel):
     attachments: list[AttachmentId] = Field(default_factory=list, max_length=10)
 
 
+def message_text(raw) -> str:
+    content = getattr(raw, "content", None)
+    if content is None and isinstance(raw, dict):
+        content = raw.get("content")
+    if isinstance(content, str):
+        return content
+    parts = []
+    if isinstance(content, list):
+        for part in content:
+            value = part.get("text") if isinstance(part, dict) else getattr(part, "text", None)
+            if isinstance(value, str):
+                parts.append(value)
+    return "".join(parts)
+
+
+def message_entries(items) -> list[dict]:
+    """Assistant texts in order, tagged with the Wiki-write epoch they follow."""
+    entries = []
+    wiki_calls: set[str] = set()
+    epoch = 0
+    wiki_failed = False
+    for item in items:
+        kind = type(item).__name__
+        raw = getattr(item, "raw_item", None)
+        if kind == "MessageOutputItem":
+            text = message_text(raw)
+            if text.strip():
+                entries.append(
+                    {"text": text, "epoch": epoch, "wiki_failed": wiki_failed}
+                )
+        elif kind == "ToolCallItem":
+            name = getattr(raw, "name", None)
+            call_id = getattr(raw, "call_id", None)
+            if isinstance(raw, dict):
+                name = raw.get("name", name)
+                call_id = raw.get("call_id", call_id)
+            if name in WIKI_TOOLS and call_id:
+                wiki_calls.add(call_id)
+        elif kind == "ToolCallOutputItem":
+            if isinstance(raw, dict):
+                output, call_id = raw.get("output"), raw.get("call_id")
+            else:
+                output = getattr(raw, "output", None)
+                call_id = getattr(raw, "call_id", None)
+            if call_id in wiki_calls:
+                epoch += 1
+                wiki_failed = isinstance(output, str) and output.lstrip().startswith(
+                    '{"error"'
+                )
+    return entries
+
+
+def substantive_answer(text: str) -> bool:
+    value = text.strip()
+    if not value:
+        return False
+    if re.search(r"\d|\[(?:KB|WEB|MCP)-", value):
+        return True
+    if WIKI_PREAMBLE.search(value):
+        return False
+    if len(value) <= 140 and WIKI_ACTIVITY.search(value):
+        return False
+    if len(value) <= 80 and PROCESS_NOTE.search(value):
+        return False
+    if ACK_ONLY.match(value):
+        return False
+    return len(value) >= 4
+
+
+def wiki_postscript(note: str, prior: str) -> bool:
+    value = note.strip()
+    if not value or not substantive_answer(prior):
+        return False
+    # Only the opening of the message is checked: a full answer that mentions
+    # the saved Wiki page at the end is still the answer, not a confirmation.
+    head = value[:90]
+    if WIKI_NOTICE.search(head):
+        return True
+    if re.search(r"wiki|保存|写入|沉淀|页面", head, re.I) and WIKI_FAILURE.search(head):
+        return True
+    return len(value) <= 40 and len(value) < 0.35 * len(prior.strip())
+
+
+def select_answer(entries: list[dict]) -> str:
+    """Keep the user's answer when a trailing Wiki acknowledgement follows it."""
+    if not entries:
+        return ""
+    last = entries[-1]
+    earlier = [entry for entry in entries if entry["epoch"] < last["epoch"]]
+    prior = next(
+        (entry["text"] for entry in reversed(earlier) if substantive_answer(entry["text"])),
+        None,
+    )
+    if prior is None:
+        # Earlier text was only process narration or a save preamble; the
+        # post-write message is the best available answer.
+        return last["text"]
+    if wiki_postscript(last["text"], prior):
+        if last["wiki_failed"] and last["text"].strip() not in prior:
+            return prior.rstrip() + "\n\n" + last["text"].strip()
+        return prior
+    return last["text"]
+
+
+async def rewind_session(turn, before: int) -> None:
+    items = await turn.session.get_items()
+    for _ in range(max(0, len(items) - before)):
+        if await turn.session.pop_item() is None:
+            break
+
+
+async def reconcile_history(turn, before: int, final: str) -> None:
+    """Keep the SDK session's last visible assistant text equal to the final answer."""
+    items = await turn.session.get_items()
+    added = list(items[before:])
+    visible = visible_history(added)
+    stored = (
+        visible[-1]["content"]
+        if visible and visible[-1]["role"] == "assistant"
+        else None
+    )
+    if stored == final:
+        return
+    # Drop only trailing assistant message items from this attempt; tool call
+    # records and earlier intermediate messages remain traceable.
+    for _ in range(4):
+        if not added or added[-1].get("role") != "assistant":
+            break
+        if await turn.session.pop_item() is None:
+            break
+        added.pop()
+    visible = visible_history(added)
+    current = (
+        visible[-1]["content"]
+        if visible and visible[-1]["role"] == "assistant"
+        else None
+    )
+    if current != final:
+        await turn.session.add_items([{"role": "assistant", "content": final}])
+
+
 async def answer(turn, client, message, snapshot, tools, wiki_auto_save=True):
     run = turn.memory
-    start = business_agents(client, run, tools)[turn.route]
-    run.emit("agent", agent=start.name)
-    options = dict(
-        context=Invocation(run),
-        session=turn.session,
-        hooks=HOOKS,
-        run_config=business_config(turn, snapshot, wiki_auto_save, message),
-        max_turns=16,
-    )
-    if run.events is None:
-        result = await Runner.run(start, message, **options)
-    else:
-        result = Runner.run_streamed(start, message, **options)
-        has_text = False
-        try:
-            async for event in result.stream_events():
-                if (
-                    event.type == "raw_response_event"
-                    and event.data.type == "response.output_text.delta"
-                ):
-                    if event.data.delta:
-                        has_text = True
-                        run.emit("delta", text=event.data.delta)
-                elif (
-                    has_text
-                    and event.type == "raw_response_event"
-                    and event.data.type == "response.completed"
-                    and any(
-                        item.type == "function_call"
-                        for item in event.data.response.output
-                    )
-                ):
-                    # A provider can stream a preamble before deciding to call a tool.
+    before = len(await turn.session.get_items())
+    attempt = 0
+    while True:
+        trace_len = len(run.trace)
+        start = business_agents(client, run, tools)[turn.route]
+        run.emit("agent", agent=start.name)
+        options = dict(
+            context=Invocation(run),
+            session=turn.session,
+            hooks=HOOKS,
+            run_config=business_config(turn, snapshot, wiki_auto_save, message),
+            max_turns=16,
+        )
+        emitted = ""
+        withhold = False
+        if run.events is None:
+            result = await Runner.run(start, message, **options)
+        else:
+            result = Runner.run_streamed(start, message, **options)
+            has_text = False
+            try:
+                async for event in result.stream_events():
+                    if event.type != "raw_response_event":
+                        continue
+                    data = event.data
+                    if data.type == "response.output_text.delta":
+                        if data.delta:
+                            has_text = True
+                            if not withhold:
+                                emitted += data.delta
+                                run.emit("delta", text=data.delta)
+                    elif (
+                        has_text
+                        and data.type == "response.completed"
+                        and any(
+                            item.type == "function_call"
+                            for item in data.response.output
+                        )
+                    ):
+                        calls = [
+                            item.name
+                            for item in data.response.output
+                            if getattr(item, "type", "") == "function_call"
+                        ]
+                        if calls and all(name in WIKI_TOOLS for name in calls):
+                            # The answer already streamed; a Wiki write must not wipe it.
+                            withhold = True
+                            has_text = False
+                        else:
+                            # A provider can stream a preamble before deciding to call a tool.
+                            run.emit("reset")
+                            emitted = ""
+                            has_text = False
+                            withhold = False
+            except BaseException:
+                result.cancel()
+                with CancelScope(shield=True), suppress(Exception, asyncio.CancelledError):
+                    async for _ in result.stream_events():
+                        pass
+                raise
+        raw_answer = select_answer(message_entries(result.new_items))
+        if not raw_answer.strip():
+            raise ValueError("No final answer")
+        clean, report = citations.sanitize(raw_answer, run.evidence_ids)
+        run.citation_report = report
+        if attempt < 2 and run.retrieval_required and run.knowledge_calls == 0:
+            # Deterministic guard: discard an answer produced without any
+            # retrieval attempt and re-run with an explicit constraint and a
+            # required first tool call (at most twice).
+            await rewind_session(turn, before)
+            del run.trace[trace_len:]
+            run.handed_off = False
+            run.delegated.clear()
+            run.retrieval_forced = True
+            run.forced_calls = 0
+            attempt += 1
+            if run.events is not None:
+                if emitted:
                     run.emit("reset")
-                    has_text = False
-        except BaseException:
-            result.cancel()
-            with CancelScope(shield=True), suppress(Exception, asyncio.CancelledError):
-                async for _ in result.stream_events():
-                    pass
-            raise
-    if not isinstance(result.final_output, str) or not result.final_output.strip():
-        raise ValueError("No final answer")
-    turn.agent = result.last_agent.name
-    return result.final_output
+                emitted = ""
+            continue
+        await reconcile_history(turn, before, clean)
+        if run.events is not None and emitted != clean:
+            run.emit("reset")
+            if clean:
+                run.emit("delta", text=clean)
+        turn.agent = result.last_agent.name
+        return clean
 
 
 async def execute(turn: Turn, message, memory, servers):
@@ -121,8 +344,10 @@ async def execute(turn: Turn, message, memory, servers):
     try:
         async with models.model_client(run.settings) as client:
             history = await turn.session.get_items()
-            turn.route = await classify(
-                client, turn, message, visible_history(history)[-2:]
+            visible = visible_history(history)
+            turn.route = await classify(client, turn, message, visible[-2:])
+            run.retrieval_required = needs_personal_evidence(
+                run, message, prior_personal_evidence(visible)
             )
             snapshot = None
             if run.settings.memory_enabled:
@@ -164,7 +389,9 @@ async def execute(turn: Turn, message, memory, servers):
                     tools,
                     preferences["wiki_auto_save"],
                 )
-        turn.citations = resolve(output, run.evidence_ids)
+        turn.citations = run.citation_report or citations.resolve(
+            output, run.evidence_ids
+        )
         turn.usage = await run.budget.finish()
         turn.usage["memory"] = stats
         result = await turn.save("completed")

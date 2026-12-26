@@ -9,6 +9,7 @@ location (page/region, heading path or line range).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from pathlib import Path
@@ -17,6 +18,15 @@ from typing import Any
 from por.config import Settings
 
 log = logging.getLogger(__name__)
+
+
+def sha256_file(path: Path) -> str:
+    """Hash a file in fixed-size chunks instead of loading it into memory."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 DOCLING_TYPES = {"pdf", "docx", "pptx", "md", "png", "jpg", "jpeg"}
 TEXT_TYPES = {"txt", "json"}
@@ -294,12 +304,35 @@ def _native_segments(text: str, file_type: str) -> list[dict]:
     return segments
 
 
-def parse_document(path: Path, file_type: str, settings: Settings) -> dict:
+def parse_document(
+    path: Path,
+    file_type: str,
+    settings: Settings,
+    *,
+    parse_id=None,
+    file_id=None,
+    on_submit=None,
+    on_upload=None,
+    on_cleanup=None,
+) -> dict:
     file_type = "md" if file_type == "markdown" else file_type
     if file_type not in SUPPORTED_TYPES:
         raise ParseError(f"Unsupported file type: {file_type}")
     if not path.is_file():
         raise ParseError("The source file does not exist.")
+    if settings.cloud:
+        from por.rag.light import parse_light
+
+        return parse_light(
+            path,
+            file_type,
+            settings,
+            parse_id=parse_id,
+            file_id=file_id,
+            on_submit=on_submit,
+            on_upload=on_upload,
+            on_cleanup=on_cleanup,
+        )
     if file_type in TEXT_TYPES:
         try:
             text = path.read_text(encoding="utf-8-sig")

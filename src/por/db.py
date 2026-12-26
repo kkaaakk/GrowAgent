@@ -19,7 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
-from por.config import ConfigurationError
+from por.config import ConfigurationError, positive_env
 
 
 def database_url() -> str:
@@ -31,7 +31,14 @@ def database_url() -> str:
 
 @lru_cache(maxsize=4)
 def _engine(url: str):
-    return create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        pool_size=positive_env("POR_DB_POOL_SIZE", 5),
+        max_overflow=positive_env("POR_DB_MAX_OVERFLOW", 10),
+        hide_parameters=True,
+        connect_args={"connect_timeout": 5},
+    )
 
 
 def engine():

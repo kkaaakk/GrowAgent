@@ -19,8 +19,8 @@ import { useChatRun } from "./useChatRun";
 const SUGGESTIONS = [
   { label: "用篮球例子讲讲条件概率", prompt: "我是统计学专业大三学生，喜欢用篮球举例。请教我条件概率。" },
   {
-    label: "结合我的资料分析岗位准备重点",
-    prompt: "结合我的个人资料，帮我分析数据分析实习岗位需要重点准备什么？",
+    label: "分析实习岗位准备重点",
+    prompt: "帮我分析数据分析实习岗位需要重点准备什么？",
   },
   { label: "把学习总结沉淀到 Wiki", prompt: "请把这次条件概率的学习总结沉淀到成长 Wiki 里。" },
 ];
@@ -39,7 +39,7 @@ function HeroGreeting() {
         有什么想一起推进的？
       </h1>
       <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-muted-foreground">
-        学习、项目与职业发展都可以从这里开始。GrowAgent 会参考你的个人资料、成长 Wiki 与长期记忆来回答。
+        学习、项目与职业发展都可以从这里开始。GrowAgent 会参考你的成长 Wiki 与长期记忆来回答。
       </p>
     </div>
   );

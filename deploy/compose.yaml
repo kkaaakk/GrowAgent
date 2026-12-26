@@ -1,0 +1,112 @@
+name: growagent
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+  pull_policy: never
+
+x-rag: &rag
+  POR_RAG_MODE: cloud
+  POR_ENABLE_RAG: "${POR_ENABLE_RAG:-false}"
+  DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:?set DASHSCOPE_API_KEY}
+  POR_DATABASE_URL: postgresql+psycopg://growagent:${DB_PASSWORD:?}@db:5432/growagent
+  POR_RAG_MILVUS_URI: "${POR_RAG_MILVUS_URI:-}"
+  POR_RAG_MILVUS_TOKEN: "${POR_RAG_MILVUS_TOKEN:-}"
+  POR_RAG_COLLECTION: "${POR_RAG_COLLECTION:-ga_v4_personal_v1}"
+  POR_RAG_ANALYZER: "${POR_RAG_ANALYZER:-chinese}"
+  POR_RAG_INDEX_TYPE: "${POR_RAG_INDEX_TYPE:-AUTOINDEX}"
+  POR_RAG_TIMEOUT: "${POR_RAG_TIMEOUT:-15}"
+  POR_RAG_RETRIES: "${POR_RAG_RETRIES:-2}"
+  POR_RAG_CHUNK_MAX_TOKENS: "${POR_RAG_CHUNK_MAX_TOKENS:-480}"
+  POR_RAG_EMBEDDING_BATCH_SIZE: "${POR_RAG_EMBEDDING_BATCH_SIZE:-8}"
+  POR_KNOWLEDGE_MAX_BYTES: "${POR_KNOWLEDGE_MAX_BYTES:-5242880}"
+  POR_RAG_MAX_PAGES: "${POR_RAG_MAX_PAGES:-20}"
+  POR_RAG_MAX_CHARS: "${POR_RAG_MAX_CHARS:-100000}"
+  POR_RAG_MAX_CHUNKS: "${POR_RAG_MAX_CHUNKS:-300}"
+
+services:
+  db:
+    <<: *common
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?set PG_ADMIN_PASSWORD}
+      POSTGRES_DB: growagent
+      APP_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    command: [postgres, -c, shared_buffers=48MB, -c, work_mem=2MB,
+              -c, maintenance_work_mem=24MB, -c, max_connections=24,
+              -c, max_parallel_workers_per_gather=0, -c, jit=off,
+              -c, log_min_error_statement=panic, -c, log_parameter_max_length_on_error=0]
+    mem_limit: 256m
+    memswap_limit: 256m
+    stop_grace_period: 60s
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/10-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'PGPASSWORD="$$APP_PASSWORD" psql -h 127.0.0.1 -U growagent -d growagent -c "SELECT 1" >/dev/null']
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  api:
+    <<: *common
+    image: growagent:${RELEASE:?set RELEASE}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    environment:
+      <<: *rag
+      POR_API_TOKENS: '{"${OWNER:-demo}":"${API_TOKEN:?set API_TOKEN}"}'
+      POR_DB_POOL_SIZE: "2"
+      POR_DB_MAX_OVERFLOW: "3"
+      POR_ENABLE_MEMORY: "true"
+      POR_ENABLE_TAVILY: "${POR_ENABLE_TAVILY:-false}"
+      TAVILY_API_KEY: "${TAVILY_API_KEY:-}"
+      POR_MODEL: ${POR_MODEL:-qwen-plus}
+      POR_ROUTER_MODEL: ${POR_ROUTER_MODEL:-qwen-flash}
+      POR_SUMMARY_MODEL: ${POR_SUMMARY_MODEL:-qwen-flash}
+      POR_MEMORY_MODEL: ${POR_MEMORY_MODEL:-qwen-flash}
+      POR_MAX_MODEL_CALLS: "${POR_MAX_MODEL_CALLS:-16}"
+      POR_MAX_TOOL_CALLS: "${POR_MAX_TOOL_CALLS:-16}"
+      POR_MAX_SEARCH_CALLS: "${POR_MAX_SEARCH_CALLS:-4}"
+      POR_TOKEN_LIMIT: "${POR_TOKEN_LIMIT:-80000}"
+    mem_limit: 512m
+    memswap_limit: 512m
+    stop_grace_period: 120s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - ${WORKSPACE:-/srv/growagent/workspace}:/workspace
+
+  worker:
+    <<: *common
+    profiles: ["rag"]
+    image: growagent:${RELEASE:?set RELEASE}
+    depends_on:
+      db: {condition: service_healthy}
+    command: ["python", "-m", "por.rag.worker", "serve"]
+    environment:
+      <<: *rag
+      POR_RAG_TASK_TIMEOUT: "${POR_RAG_TASK_TIMEOUT:-180}"
+      POR_RAG_WORKSPACE_ID: "${POR_RAG_WORKSPACE_ID:-}"
+      POR_RAG_SIGNED_URL_DIR: "${POR_RAG_SIGNED_URL_DIR:-}"
+      POR_DB_POOL_SIZE: "2"
+      POR_DB_MAX_OVERFLOW: "1"
+    mem_limit: 320m
+    memswap_limit: 320m
+    cpus: 0.8
+    stop_grace_period: 20s
+    # Supervisor heartbeat check only: local file, no HTTP/API port or paid RPCs.
+    healthcheck:
+      test: ["CMD", "python", "-m", "por.rag.worker", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - ${WORKSPACE:-/srv/growagent/workspace}:/workspace:ro
+
+volumes:
+  pgdata:

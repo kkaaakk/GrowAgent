@@ -8,7 +8,7 @@ import { getCapabilities } from "@/api/system";
 import { errorMessage } from "@/lib/errors";
 import { cn, formatBytes } from "@/lib/utils";
 import { useUiStore } from "@/stores/uiStore";
-import { uploadDocument } from "@/features/documents/api";
+import { getDocument, uploadDocument } from "@/features/documents/api";
 import type { ChatRequestOptions } from "@/types/api";
 
 interface AttachmentChip {
@@ -21,7 +21,7 @@ interface AttachmentChip {
 }
 
 const ACCEPT =
-  ".pdf,.docx,.pptx,.md,.markdown,.txt,.json,.csv,.png,.jpg,.jpeg";
+  ".pdf,.docx,.pptx,.md,.markdown,.txt,.json,.png,.jpg,.jpeg";
 
 export type ComposerSendOptions = ChatRequestOptions;
 
@@ -86,11 +86,40 @@ export function Composer({
     }
   }, [autoFocus]);
 
+  useEffect(() => {
+    const waiting = attachments.filter((chip) => chip.status === "uploading" && chip.documentId);
+    if (!waiting.length || !capabilities.personal) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      const states = await Promise.all(waiting.map(async (chip) => {
+        try {
+          const doc = await getDocument(chip.documentId!);
+          if (doc.processing_status === "ready") return { ...chip, status: "ready" as const, detail: "可检索" };
+          if (doc.processing_status === "failed") {
+            return { ...chip, status: "failed" as const, detail: doc.processing_error || "请在个人资料中重试" };
+          }
+          return { ...chip, detail: doc.processing_status === "pending" ? "等待索引" : "索引中…" };
+        } catch (error) {
+          return { ...chip, status: "failed" as const, detail: errorMessage(error) };
+        }
+      }));
+      if (active) setAttachments((prev) => prev.map((chip) => states.find((s) => s.id === chip.id) ?? chip));
+    }, 2500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [attachments, capabilities.personal]);
+
   const uploading = attachments.some((chip) => chip.status === "uploading");
 
   const submit = async () => {
     const text = value.trim();
     if (!text || disabled || submitting || isStreaming || uploading) return;
+    if (attachments.length && (!retrievalPrefs.personal || !capabilities.personal || attachments.some((chip) => chip.status === "failed"))) {
+      toast.error("请开启个人资料检索并移除失败附件，或移除附件后直接提问");
+      return;
+    }
     const readyAttachments = attachments
       .filter((chip) => chip.status === "ready" && chip.documentId)
       .map((chip) => chip.documentId as string);
@@ -101,7 +130,7 @@ export function Composer({
           personal: retrievalPrefs.personal && capabilities.personal,
           web: retrievalPrefs.web && capabilities.web,
         },
-        attachments: readyAttachments.length ? readyAttachments : undefined,
+        attachments: capabilities.personal && readyAttachments.length ? readyAttachments : undefined,
       });
       if (ok !== false) {
         setValue("");
@@ -168,7 +197,9 @@ export function Composer({
           setAttachments((prev) =>
             prev.map((chip) =>
               chip.id === chipId
-                ? { ...chip, status: "uploading", detail: "已上传，索引处理中…" }
+                ? result.duplicate && doc.processing_status === "pending"
+                  ? { ...chip, status: "failed", detail: "已有待处理原件，请先在个人资料中确认索引" }
+                  : { ...chip, status: "uploading", documentId: doc.document_id, detail: "已上传，索引处理中…" }
                 : chip,
             ),
           );
@@ -307,34 +338,38 @@ export function Composer({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                  aria-label="添加附件"
-                  disabled={disabled}
-                >
-                  {uploading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Paperclip className="h-4 w-4" />
-                  )}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>
-                添加附件：保存至个人资料并建立索引，同时关联到本轮提问（可在「个人资料」中管理或删除）
-              </TooltipContent>
-            </Tooltip>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept={ACCEPT}
-              className="hidden"
-              onChange={(event) => void handleFiles(event.target.files)}
-            />
+            {capabilities.personal && (
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      aria-label="添加附件"
+                      disabled={disabled}
+                    >
+                      {uploading ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Paperclip className="h-4 w-4" />
+                      )}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    附件会保存并建立索引。云端模式会将文本发送至百炼和向量库，本轮只检索附件。
+                  </TooltipContent>
+                </Tooltip>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={ACCEPT}
+                  className="hidden"
+                  onChange={(event) => void handleFiles(event.target.files)}
+                />
+              </>
+            )}
             {isStreaming ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -382,7 +417,7 @@ export function Composer({
         )}
       >
         <span>Enter 发送 · Shift + Enter 换行</span>
-        <span>附件会保存至个人资料</span>
+        {capabilities.personal && <span>附件会保存至个人资料</span>}
       </div>
     </div>
   );

@@ -1,3 +1,5 @@
+import { PROXY_AUTH } from "@/api/config";
+
 export class ApiError extends Error {
   status: number;
   detail: unknown;
@@ -87,7 +89,7 @@ export function toApiError(status: number, payload: unknown): ApiError {
   const text = rawText ? translateBackendError(rawText) : rawText;
   const fallback =
     status === 401
-      ? "身份凭证无效或未设置，请在设置中填写 API Token"
+      ? PROXY_AUTH ? "访问认证失败，请刷新页面重新登录" : "身份凭证无效或未设置，请在设置中填写 API Token"
       : status === 403
         ? "没有权限执行该操作"
         : status === 404

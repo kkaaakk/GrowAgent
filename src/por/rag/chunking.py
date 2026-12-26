@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from bisect import bisect_right
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -64,26 +65,83 @@ def _make_span(
     }
 
 
-def _find_piece_range(segment: dict, body: str) -> tuple[int, int] | None:
+_SPACE = re.compile(r"\s+")
+
+
+def _normalized_with_map(text: str) -> tuple[str, list[int]]:
+    """Collapse whitespace runs to one space while remembering source indices."""
+    chars: list[str] = []
+    positions: list[int] = []
+    pending_space = None
+    for index, char in enumerate(text):
+        if char.isspace():
+            if chars and pending_space is None:
+                pending_space = index
+            continue
+        if pending_space is not None:
+            chars.append(" ")
+            positions.append(pending_space)
+            pending_space = None
+        chars.append(char)
+        positions.append(index)
+    return "".join(chars), positions
+
+
+def _locate_piece(
+    segment: dict, body: str, cursor: int = 0
+) -> tuple[int, int, str, str] | None:
+    """Locate a chunk body inside its segment with a real offset.
+
+    Returns ``(start, end, quality, match)`` relative to the segment. Only
+    literal or whitespace-normalized exact mappings are ``quality == "exact"``;
+    fuzzy SequenceMatcher alignments stay ``"approx"`` and never masquerade as
+    exact. The cursor prevents repeated text from always mapping to offset 0.
+    """
     text = str(segment["text"])
-    if not body:
+    if not body or not text:
         return None
     if text in body:
-        return 0, len(text)
-    if body in text:
-        start = text.find(body)
-        return start, start + len(body)
+        return 0, len(text), "exact", "literal"
+    start = text.find(body, max(0, cursor))
+    if start >= 0:
+        return start, start + len(body), "exact", "literal"
     stripped = body.strip()
-    if stripped and stripped in text:
-        start = text.find(stripped)
-        return start, start + len(stripped)
+    if stripped:
+        start = text.find(stripped, max(0, cursor))
+        if start >= 0:
+            return start, start + len(stripped), "exact", "literal"
+    # Serializer normalization (line endings/trailing spaces/blank lines) changes
+    # whitespace but not the actual characters. Map normalized characters back
+    # to their original source indices; this remains an exact content match.
+    norm_text, positions = _normalized_with_map(text)
+    norm_body, _ = _normalized_with_map(body)
+    if norm_text and norm_body:
+        if norm_text in norm_body:
+            return 0, len(text), "exact", "whitespace_normalized"
+        search_from = 0
+        while True:
+            pos = norm_text.find(norm_body, search_from)
+            if pos < 0:
+                break
+            orig_start = positions[pos]
+            orig_end = positions[pos + len(norm_body) - 1] + 1
+            if orig_start >= cursor or cursor == 0:
+                return orig_start, orig_end, "exact", "whitespace_normalized"
+            search_from = pos + 1
     matcher = SequenceMatcher(None, text, body, autojunk=False)
     blocks = [block for block in matcher.get_matching_blocks() if block.size >= 4]
     if not blocks:
         return None
     start = min(block.a for block in blocks)
     end = max(block.a + block.size for block in blocks)
-    return start, end
+    return start, end, "approx", "fuzzy"
+
+
+def _find_piece_range(
+    segment: dict, body: str, cursor: int = 0
+) -> tuple[int, int] | None:
+    located = _locate_piece(segment, body, cursor)
+    return None if located is None else (located[0], located[1])
 
 
 class _TraversingChunkingProvider:
@@ -152,6 +210,8 @@ def chunk_document(
     tokenizer: Any | None = None,
     chunker: Any | None = None,
 ) -> list[dict]:
+    if settings.cloud and chunker is None:
+        return _cloud_chunks(document, settings)
     text = str(document["text"])
     segments = document["segments"]
     if not text.strip() or not segments:
@@ -170,6 +230,7 @@ def chunk_document(
     line_starts = _line_starts(text)
     chunks: list[dict] = []
     anomalies: list[dict] = []
+    consumed: dict[str, int] = {}
     for raw in chunker.chunk(docling_doc):
         body = str(raw.text)
         if not body.strip():
@@ -187,20 +248,28 @@ def chunk_document(
             segment = segments_by_ref.get(ref)
             if segment is None:
                 continue
-            located = _find_piece_range(segment, body)
+            cursor = consumed.get(ref, 0)
+            located = _locate_piece(segment, body, cursor)
             if located is None:
                 start = int(segment["char_start"])
                 end = int(segment["char_end"])
+                match = None
                 quality.append(
                     "table_item"
                     if segment.get("item_type") == "TableItem"
                     else "approx"
                 )
             else:
-                start = int(segment["char_start"]) + located[0]
-                end = int(segment["char_start"]) + located[1]
-                quality.append("exact")
+                rel_start, rel_end, span_quality, match = located
+                start = int(segment["char_start"]) + rel_start
+                end = int(segment["char_start"]) + rel_end
+                consumed[ref] = max(consumed.get(ref, 0), rel_end)
+                quality.append(span_quality)
             span = _make_span(segment, start, end, line_starts)
+            if settings.cloud:
+                span["offset_quality"] = quality[-1]
+                if match:
+                    span["offset_match"] = match
             if not spans or spans[-1] != span:
                 spans.append(span)
         if not spans:
@@ -216,11 +285,7 @@ def chunk_document(
             + hashlib.sha256(contextual.encode("utf8")).hexdigest()[:12]
         )
         pages = sorted(
-            {
-                int(span["page"])
-                for span in spans
-                if span.get("page") is not None
-            }
+            {int(span["page"]) for span in spans if span.get("page") is not None}
         )
         locator = {
             "spans": spans,
@@ -245,3 +310,87 @@ def chunk_document(
     if anomalies:
         log.debug("Chunk anomalies document=%s %s", document["document_id"], anomalies)
     return chunks
+
+
+def _cloud_chunks(document, settings):
+    """Keep page/heading boundaries and cap serialized UTF-8, independently of model BPE."""
+    from itertools import groupby
+
+    from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
+    from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
+    from docling_core.types.doc import DoclingDocument
+    from docling_core.types.doc.labels import DocItemLabel
+
+    class Bytes(BaseTokenizer):
+        budget: int
+
+        def count_tokens(self, text):
+            return len(text.encode("utf8"))
+
+        def get_max_tokens(self):
+            return self.budget
+
+        def get_tokenizer(self):
+            return self.count_tokens
+
+        def __call__(self, text, **kwargs):
+            return {"input_ids": text.encode("utf8")}
+
+    def boundary(x):
+        return x["locator"].get("page"), tuple(x.get("heading_path", []))
+
+    result = []
+    for (_, heads), segments in groupby(document["segments"], key=boundary):
+        doc = DoclingDocument(name=document["document_id"])
+        parent = None
+        for i, h in enumerate(heads):
+            parent = doc.add_heading(text=h, level=i + 1, parent=parent)
+        mapped = []
+        for seg in segments:
+            item = doc.add_text(
+                label=DocItemLabel.TEXT, text=seg["text"], parent=parent
+            )
+            mapped.append(dict(seg, item_ref=str(item.self_ref)))
+        # 480 is the business chunk target inherited from the prior baseline,
+        # not the model hard limit: text-embedding-v4 accepts 8192 tokens per
+        # input. 1440 UTF-8 bytes is the conservative byte budget for that
+        # target; serialized chunks are additionally capped at 8000 bytes
+        # (below 8192 tokens even under byte-level tokenization) so inputs are
+        # never silently truncated by the embedding API.
+        budget = min(6000, settings.rag_chunk_max_tokens * 3)
+        for _ in range(6):
+            counter = Bytes(budget=budget)
+            hybrid = HybridChunker(
+                tokenizer=counter,
+                serializer_provider=_TraversingChunkingProvider(),
+                merge_peers=True,
+                repeat_table_header=True,
+            )
+            rows = chunk_document(
+                dict(document, segments=mapped, docling=doc),
+                settings,
+                tokenizer=counter,
+                chunker=hybrid,
+            )
+            if rows and all(
+                r["token_count"] <= 8000 and len(r["locator"]["spans"]) <= 100
+                for r in rows
+            ):
+                break
+            budget //= 2
+            if budget < 64:
+                break
+        else:
+            raise ChunkingError("分块超限或缺少定位，请缩短标题、拆分长段")
+        for row in rows:
+            i = len(result)
+            if i >= settings.rag_max_chunks:
+                raise ChunkingError("分块数量超限")
+            row["chunk_index"] = i
+            row["chunk_id"] = (
+                f"{document['document_id']}-{i:04d}-"
+                + hashlib.sha256(row["text"].encode()).hexdigest()[:12]
+            )
+            row["locator"]["token_count_unit"] = "utf8_bytes_upper_bound"
+            result.append(row)
+    return result

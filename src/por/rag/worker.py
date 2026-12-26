@@ -18,6 +18,105 @@ DUE = """SELECT document_id FROM por_app.rag_jobs WHERE version=:version AND due
        ORDER BY due,document_id LIMIT 1"""
 
 
+def _record_upload(library, job, file_id):
+    with library.engine.begin() as db:
+        db.execute(
+            text("""INSERT INTO por_app.rag_temp_files(file_id,document_id,user_id)
+            VALUES(:file_id,:document_id,:user_id)
+            ON CONFLICT(file_id) DO UPDATE SET document_id=excluded.document_id,
+            user_id=excluded.user_id,cleaned_at=NULL,last_error=NULL,due=now()"""),
+            {**job, "file_id": file_id},
+        )
+        changed = db.execute(
+            text("""UPDATE por_app.rag_jobs SET file_id=:file_id
+            WHERE document_id=:document_id AND generation=:generation"""),
+            {**job, "file_id": file_id},
+        ).rowcount
+        if not changed:
+            raise DocumentConflict("Cancelled")
+
+
+def _record_cleanup(library, job, file_id, error):
+    if not file_id:
+        return
+    with library.engine.begin() as db:
+        if error is None:
+            db.execute(
+                text("""UPDATE por_app.rag_temp_files
+                SET cleaned_at=now(),last_error=NULL,attempts=attempts+1
+                WHERE file_id=:file_id"""),
+                {"file_id": file_id},
+            )
+        else:
+            db.execute(
+                text("""INSERT INTO por_app.rag_temp_files
+                (file_id,document_id,user_id,attempts,due,last_error,cleaned_at)
+                VALUES(:file_id,:document_id,:user_id,1,now()+make_interval(secs=>30),
+                :error,NULL)
+                ON CONFLICT(file_id) DO UPDATE SET
+                attempts=rag_temp_files.attempts+1,
+                due=now()+make_interval(secs=>least(3600,
+                30*power(2,least(rag_temp_files.attempts,10)))),
+                last_error=:error,cleaned_at=NULL"""),
+                {**job, "file_id": file_id, "error": error[:300]},
+            )
+            log.warning(
+                "ParseX temporary file cleanup pending file_id=%s", file_id
+            )
+
+
+def sweep_temp_files(library):
+    """Compensate remote ParseX temporary files left by failed/timeout cleanups."""
+    s = library.settings
+    with library.engine.connect() as db:
+        ids = db.scalars(
+            text("""SELECT file_id FROM por_app.rag_temp_files
+            WHERE cleaned_at IS NULL AND due<=now() ORDER BY due LIMIT 10""")
+        ).all()
+    if not ids:
+        return 0
+    from por.rag.bailian import CloudError
+    from por.rag.parsex import delete_file
+
+    cleaned = 0
+    for file_id in ids:
+        try:
+            delete_file(file_id, s)
+        except Exception as exc:  # noqa: BLE001
+            error = str(exc) if isinstance(exc, CloudError) else "百炼临时文件清理失败"
+            with library.engine.begin() as db:
+                db.execute(
+                    text("""UPDATE por_app.rag_temp_files SET attempts=attempts+1,
+                    due=now()+make_interval(secs=>least(3600, 30*power(2,least(attempts,10)))),
+                    last_error=:error WHERE file_id=:file_id"""),
+                    {"file_id": file_id, "error": error[:300]},
+                )
+            log.warning("ParseX temporary file cleanup retry pending file_id=%s", file_id)
+        else:
+            with library.engine.begin() as db:
+                db.execute(
+                    text("""UPDATE por_app.rag_temp_files SET cleaned_at=now(),
+                    last_error=NULL,attempts=attempts+1 WHERE file_id=:file_id"""),
+                    {"file_id": file_id},
+                )
+            cleaned += 1
+    return cleaned
+
+
+def recover_orphaned_processing(library):
+    """Fail documents left in processing without an index job (e.g. killed worker)."""
+    message = "处理任务中断，请重新处理"
+    with library.engine.begin() as db:
+        db.execute(
+            text("""UPDATE por_app.knowledge_documents d
+            SET processing_status='failed',processing_error=:message,updated_at=now()
+            WHERE d.processing_status='processing' AND NOT EXISTS (
+                SELECT 1 FROM por_app.rag_jobs j
+                WHERE j.document_id=d.document_id AND j.action='index')"""),
+            {"message": message},
+        )
+
+
 def claim(library):
     # Called only under the singleton advisory lock. After a crash, an existing
     # processing row is eligible immediately, with its previous attempts retained.
@@ -113,8 +212,23 @@ def process(library, job):
             ).rowcount:
                 raise DocumentConflict("Cancelled")
 
+    def remember_upload(file_id):
+        _record_upload(library, job, file_id)
+
+    def remember_cleanup(file_id, error):
+        if file_id is None and not error:
+            return
+        _record_cleanup(library, job, file_id, error)
+
     parsed = parse_document(
-        path, row["file_type"], s, parse_id=job["parse_id"], on_submit=remember
+        path,
+        row["file_type"],
+        s,
+        parse_id=job["parse_id"],
+        file_id=job.get("file_id"),
+        on_submit=remember,
+        on_upload=remember_upload,
+        on_cleanup=remember_cleanup,
     )
     parsed["document_id"] = doc
     chunks = chunk_document(parsed, s)
@@ -133,11 +247,16 @@ def process(library, job):
 
 
 def fail(library, job, error):
-    from por.rag.bailian import CloudError
+    from por.rag.bailian import CloudError, RemoteTimeoutError
     from por.rag.chunking import ChunkingError
     from por.rag.parsing import ParseError
 
-    permanent = isinstance(error, (ParseError, ChunkingError, CloudError, ValueError))
+    # Remote parse timeouts resume the saved parse_id without resubmitting and
+    # consume the bounded job attempts. Other cloud failures already spent their
+    # internal request retry budget, so retrying at job level would multiply it.
+    permanent = isinstance(
+        error, (ParseError, ChunkingError, CloudError, ValueError)
+    ) and not isinstance(error, RemoteTimeoutError)
     final = permanent or job["attempts"] >= 1 + library.settings.rag_retries
     message = (
         str(error)
@@ -173,7 +292,7 @@ def fail(library, job, error):
             log.error("Cleanup exhausted; use retry-cleanup")
         elif db.execute(
             text("""UPDATE por_app.rag_jobs SET action='delete',attempts=0,
-                due=now(),digest=null,vectors=null,parse_id=null
+                due=now(),digest=null,vectors=null,parse_id=null,file_id=null
                 WHERE document_id=:document_id AND generation=:generation"""),
             job,
         ).rowcount:
@@ -198,6 +317,11 @@ def once(library):
             text("SELECT pg_try_advisory_xact_lock(hashtext('por-cloud-rag'))")
         ):
             return False
+        recover_orphaned_processing(library)
+        try:
+            sweep_temp_files(library)
+        except Exception:
+            log.warning("ParseX temporary file sweep failed", exc_info=False)
         job = claim(library)
         if not job:
             return False
@@ -214,6 +338,10 @@ def serve(library):
     # Drop all PDF, chunker and SDK allocations after each document. The small
     # supervisor bounds native-code hangs and survives a child failure.
     while True:
+        try:
+            sweep_temp_files(library)
+        except Exception:
+            log.warning("ParseX temporary file sweep failed", exc_info=False)
         try:
             with library.engine.connect() as db:
                 due = db.scalar(text(DUE), {"version": library.cloud_version})
@@ -262,15 +390,25 @@ def main():
              FROM por_app.rag_jobs GROUP BY 1,2,3""")
                 ).all()
             )
+            print(
+                "temp_files_pending",
+                db.scalar(
+                    text("""SELECT count(*) FROM por_app.rag_temp_files
+                    WHERE cleaned_at IS NULL""")
+                ),
+            )
     elif args.command == "retry-cleanup":
         with lib.engine.begin() as db:
-            print(
-                db.execute(
-                    text("""UPDATE por_app.rag_jobs SET attempts=0,due=now()
+            jobs = db.execute(
+                text("""UPDATE por_app.rag_jobs SET attempts=0,due=now()
                 WHERE version=:version AND action='delete' AND due='infinity'"""),
-                    dict(version=s.rag_version),
-                ).rowcount
-            )
+                dict(version=s.rag_version),
+            ).rowcount
+            files = db.execute(
+                text("""UPDATE por_app.rag_temp_files SET due=now()
+                WHERE cleaned_at IS NULL AND due>now()""")
+            ).rowcount
+            print(jobs, files)
     else:
         if not args.owner:
             parser.error("backfill requires --owner")

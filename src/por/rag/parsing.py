@@ -294,7 +294,17 @@ def _native_segments(text: str, file_type: str) -> list[dict]:
     return segments
 
 
-def parse_document(path: Path, file_type: str, settings: Settings, *, parse_id=None,on_submit=None) -> dict:
+def parse_document(
+    path: Path,
+    file_type: str,
+    settings: Settings,
+    *,
+    parse_id=None,
+    file_id=None,
+    on_submit=None,
+    on_upload=None,
+    on_cleanup=None,
+) -> dict:
     file_type = "md" if file_type == "markdown" else file_type
     if file_type not in SUPPORTED_TYPES:
         raise ParseError(f"Unsupported file type: {file_type}")
@@ -302,7 +312,17 @@ def parse_document(path: Path, file_type: str, settings: Settings, *, parse_id=N
         raise ParseError("The source file does not exist.")
     if settings.cloud:
         from por.rag.light import parse_light
-        return parse_light(path,file_type,settings,parse_id=parse_id,on_submit=on_submit)
+
+        return parse_light(
+            path,
+            file_type,
+            settings,
+            parse_id=parse_id,
+            file_id=file_id,
+            on_submit=on_submit,
+            on_upload=on_upload,
+            on_cleanup=on_cleanup,
+        )
     if file_type in TEXT_TYPES:
         try:
             text = path.read_text(encoding="utf-8-sig")

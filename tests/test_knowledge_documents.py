@@ -378,3 +378,91 @@ def test_cloud_queue_recovery_deletion_and_backfill(library, monkeypatch):
     assert (
         c.post(f"{COLLECTION}/{doc}/reprocess").json()["processing_status"] == "pending"
     )
+
+
+def test_parsex_temp_ledger_and_orphan_processing_recovery(library, monkeypatch):
+    from por.data_platform.documents import KnowledgeDocuments
+    from por.rag import parsex, worker
+    from por.rag.bailian import CloudError
+
+    c, db, _ = library
+    monkeypatch.setenv("POR_RAG_MODE", "cloud")
+    monkeypatch.setenv("POR_RAG_COLLECTION", "ga_v4_unit_" + uuid4().hex[:8])
+    monkeypatch.setenv("POR_RAG_MILVUS_URI", "https://fixture.invalid")
+    monkeypatch.setenv("POR_RAG_MILVUS_TOKEN", "fixture-secret")
+    monkeypatch.setenv("POR_ENABLE_RAG", "false")
+    orphan = c.post(
+        COLLECTION, files={"file": ("orphan.txt", b"orphan processing row")}
+    ).json()["document_id"]
+    monkeypatch.setenv("POR_ENABLE_RAG", "true")
+    active = c.post(
+        COLLECTION, files={"file": ("active.txt", b"active queued job")}
+    ).json()["document_id"]
+    lib = KnowledgeDocuments.from_env()
+    job = worker.claim(lib)
+    assert job and job["document_id"] == active
+    worker._record_upload(lib, job, "file-data-unit")
+    with db.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT cleaned_at IS NULL, attempts FROM por_app.rag_temp_files WHERE file_id='file-data-unit'"
+            )
+        ).one()
+        assert row[0] and row[1] == 0
+        assert (
+            conn.scalar(
+                text("SELECT file_id FROM por_app.rag_jobs WHERE document_id=:d"),
+                {"d": active},
+            )
+            == "file-data-unit"
+        )
+    worker._record_cleanup(lib, job, "file-data-unit", "百炼临时文件清理暂不可用")
+    with db.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT cleaned_at IS NULL, attempts, last_error FROM por_app.rag_temp_files WHERE file_id='file-data-unit'"
+            )
+        ).one()
+        assert row[0] and row[1] == 1 and "清理暂不可用" in row[2]
+
+    def fail_delete(file_id, settings):
+        raise CloudError("百炼临时文件清理暂不可用")
+
+    monkeypatch.setattr(parsex, "delete_file", fail_delete)
+    with db.begin() as conn:
+        conn.execute(text("UPDATE por_app.rag_temp_files SET due=now()"))
+    assert worker.sweep_temp_files(lib) == 0
+    with db.connect() as conn:
+        assert (
+            conn.scalar(
+                text(
+                    "SELECT attempts FROM por_app.rag_temp_files WHERE file_id='file-data-unit'"
+                )
+            )
+            == 2
+        )
+        conn.execute(
+            text("UPDATE por_app.rag_temp_files SET due=now() WHERE cleaned_at IS NULL")
+        )
+        conn.commit()
+    monkeypatch.setattr(parsex, "delete_file", lambda file_id, settings: True)
+    assert worker.sweep_temp_files(lib) == 1
+    with db.connect() as conn:
+        assert (
+            conn.scalar(
+                text(
+                    "SELECT cleaned_at IS NOT NULL FROM por_app.rag_temp_files WHERE file_id='file-data-unit'"
+                )
+            )
+            is True
+        )
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE por_app.knowledge_documents SET processing_status='processing' WHERE document_id=:d"
+            ),
+            {"d": orphan},
+        )
+    worker.recover_orphaned_processing(lib)
+    status = lib.status("alice", orphan)
+    assert status["status"] == "failed" and "重新处理" in status["error"]

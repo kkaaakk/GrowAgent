@@ -265,6 +265,17 @@ def _prepare(engine: Engine) -> None:
                 due TIMESTAMPTZ NOT NULL DEFAULT NOW(), digest TEXT, vectors BYTEA
             )""",
             "ALTER TABLE por_app.rag_jobs ADD COLUMN IF NOT EXISTS parse_id TEXT",
+            "ALTER TABLE por_app.rag_jobs ADD COLUMN IF NOT EXISTS file_id TEXT",
+            """CREATE TABLE IF NOT EXISTS por_app.rag_temp_files (
+                file_id VARCHAR(128) PRIMARY KEY,
+                document_id VARCHAR(128),
+                user_id VARCHAR(128),
+                attempts INT NOT NULL DEFAULT 0,
+                due TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                cleaned_at TIMESTAMPTZ,
+                last_error VARCHAR(300)
+            )""",
             "ALTER TABLE por_app.knowledge_documents "
             "ADD COLUMN IF NOT EXISTS user_id VARCHAR(128)",
             "ALTER TABLE por_app.knowledge_documents "
@@ -314,7 +325,7 @@ def enqueue(db, owner, doc, version, action="index"):
         VALUES(:doc,:owner,:version,:generation,:action)
         ON CONFLICT(document_id) DO UPDATE SET version=excluded.version,
         generation=excluded.generation,action=excluded.action,attempts=0,due=now(),
-        digest=null,vectors=null,parse_id=null
+        digest=null,vectors=null,parse_id=null,file_id=null
     """),
         dict(
             doc=doc, owner=owner, version=version, generation=uuid4().hex, action=action

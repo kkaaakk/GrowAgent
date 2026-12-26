@@ -5,17 +5,18 @@
 ## 已知边界
 
 - 默认关闭。启用后，**新上传**文件将按配置发送检索文本到北京百炼及 Zilliz。新用户和共享 Basic Auth 站点的 owner 映射仍沿用旧逻辑。共享一个密码的人共用同一个知识库。开启前须告知使用者。每次聊天可单独关闭个人检索；不影响 Tavily。上传与当前回合是否检索是两个开关。
-- [文本向量同步 API](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) 使用北京的 DASHSCOPE_API_KEY，模型 text-embedding-v4，1024 维，文档和查询使用不同 text_type。应用按 UTF-8 字节保守分块，实际费用看 usage.total_tokens。不要把 PG token_count 的上界当作实际用量。
+- [文本向量同步 API](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) 使用北京的 DASHSCOPE_API_KEY，模型 text-embedding-v4，1024 维，文档和查询使用不同 text_type。官方同步接口单行上限 8192 Token、每批最多 10 行；480 是本应用的业务分块目标，不是模型硬限制。分块用轻量 UTF-8 字节预算（目标 480 对应 1440 字节，最终序列化后另限 8000 字节，低于 8192 Token 上界），不加载本地 Tokenizer；`token_count`/`locator.token_count_unit` 表示 UTF-8 字节上界，不是模型 Token。实际费用只按接口 `usage.total_tokens` 统计。
 - [Zilliz 中国站](https://cloud.zilliz.com.cn/) 的已授权集群连接页复制公网 HTTPS Endpoint，API Keys 配置独立最小权限凭据。首建需要创建集合、索引和加载权限，运行需读写删、元数据和加载权限。仅使用新 ga_v4_ 前缀集合。PyMilvus 3.0.5，强一致，chinese，AUTOINDEX，Dense COSINE、原生 BM25、RRF。没有静默向量降级。Free 连续 7 天无操作可能挂起，按[官方手册](https://docs.zilliz.com.cn/docs/free-and-serverless-clusters)恢复。故障不能当作无命中。
-- [ParseX 鉴权](https://help.aliyun.com/zh/model-studio/parse/authentication)使用北京空间 ID 及同空间有权限的百炼 Key。[提交](https://help.aliyun.com/zh/model-studio/parse/parse-submit) 要求服务可访问的 file_url，未提供本地流参数。[结果](https://help.aliyun.com/zh/model-studio/parse/parse-result)按 biz_id 轮询并分片读取 layouts。临时多模态 oss:// 与模型绑定，未证实适用于 ParseX。纯文字 PPTX 使用本地 OOXML，按幻灯片关系表还原页序和标题。没有安全来源时图片、扫描、含图形表格的复杂幻灯片等明确失败并保留原件。不要把 workspace 设为静态目录，不读取用户填写的 source_url 作为解析入口。
-- 私有 OSS 对接默认关闭。**只在单独获批且已有私有存储时**，由受信任的签名流程提供同一份文件的短时 HTTPS OSS GET 签名链接，以原件小写 SHA256 加 .url 命名，写到宿主 workspace 下独立的 .parsex-links/，目录 0700、文件 0600、属主 10001，绝不放在 users 或站点内。设置 POR_RAG_SIGNED_URL_DIR=/workspace/.parsex-links 和 POR_RAG_WORKSPACE_ID。链接是临时访问凭证，限定单对象、仅 GET、仅覆盖任务时间，事后清理，备份按密钥管理。该适配器不上传 OSS、不签发 URL。真实账号须用合成件核对 layout 正文/表格字段、页码基数、坐标单位与有效期，未通过不启用复杂件。无法验证的页号、源偏移保持空，字符区间针对存储的解析正文。ParseX [图文在线价格](https://help.aliyun.com/zh/model-studio/parse/pricing) ¥0.02/计费页，首次 3000 页赠额一次性，用完自动按量，OSS 和流量另算。
+- [ParseX 鉴权](https://help.aliyun.com/zh/model-studio/parse/authentication)使用北京空间 ID 及同空间有权限的百炼 Key。正式实现优先使用已验证的 DashScope Files API（北京）：`POST /compatible-mode/v1/files`（`purpose=data`，`X-DashScope-Inner-Include-Url: true`）上传私有临时文件，取得 `oss://bailian/{file_id}`，再以 `X-DashScope-OssResourceResolve: enable` 提交 ParseX；不创建 OSS 桶、不生成公开链接、不引入其他云服务。直接提交 `oss://<upload_dir>` 会返回 FileUrlLegal，代码不会接受任意外部 URL 或未校验 OSS 路径。解析结束（成功、失败、超时）均尝试删除临时文件；删除失败写入 `por_app.rag_temp_files` 台账由 Worker 定期重试或 `worker retry-cleanup` 补偿。日志不输出凭据、签名 URL 或文档正文。
+- [解析结果](https://help.aliyun.com/zh/model-studio/parse/parse-result)按 biz_id 轮询并分片读取 layouts。真实返回字段为 `text`、`type`、`pageNum`（0 基）、`pos`、`markdownContent`：代码把 pageNum 转为 1 基页码（0 正确映射为第 1 页），保留标题/章节路径、阅读顺序、`pos` 原始点与派生 bbox（坐标系标记 `parsex_layout_pos`，不编造缺失定位）；表格优先使用 `markdownContent` 保留结构，文本使用 `text`，同一 layout 不重复入库。提交遇到 5xx/超时不自动重试以避免重复计费；轮询 429/网络/服务端错误有限重试，总超时由 `POR_RAG_TASK_TIMEOUT` 限制，任务超时可用持久化 parse_id 续查而不重复提交。远程失败或缺失正文不会标记 ready。双栏排版仍可能存在阅读顺序交错，轻量规则仅记录 `multi_column_risk`，属于已记录限制。纯文字 PPTX 使用本地 OOXML，按幻灯片关系表还原页序和标题。没有安全来源时图片、扫描、复杂表格/图形幻灯片等明确失败并保留原件。不要把 workspace 设为静态目录，不读取用户填写的 source_url 作为解析入口。
+- 私有预签名 HTTPS URL 适配仍保留但默认不要求。**只在单独获批且已有私有存储时**，由受信任的签名流程为同一份文件提供短时 HTTPS OSS GET 签名链接，以原件小写 SHA256 加 .url 命名，写到宿主 workspace 下独立的 .parsex-links/，目录 0700、文件 0600、属主 10001，绝不放在 users 或站点内。设置 POR_RAG_SIGNED_URL_DIR=/workspace/.parsex-links 和 POR_RAG_WORKSPACE_ID。链接是临时访问凭证，限定单对象、仅 GET、仅覆盖任务时间，事后清理，备份按密钥管理。若该 doc 无映射文件则回退到 Files API 私有上传；若映射存在但 URL 非 https/*.aliyuncs.com/*签名参数则直接拒绝，不静默降级。该适配器不签发 URL。无法验证的页号、源偏移保持空，字符区间针对存储的解析正文。ParseX [图文在线价格](https://help.aliyun.com/zh/model-studio/parse/pricing) ¥0.02/计费页，首次 3000 页赠额一次性，用完自动按量，OSS 和流量另算。
 
 ## 本版验收边界
 
 - 已用杭州 Free 的独立临时集合验证 PyMilvus、chinese、BM25 Function、双 AUTOINDEX、RRF、用户与附件过滤、插入、删除、超时及重新连接。不得把测试集合名当作生产集合。新建 ga_v4_ 前缀集合，模型、解析版本或分块配置变更时另选名称。
-- 北京空间的 ParseX 提交曾返回未开通。已有百炼 Key 和 Workspace ID 不代表已开通。首次启用前到[百炼控制台](https://bailian.console.aliyun.com/)选择对应北京空间，按[快速开始](https://help.aliyun.com/zh/model-studio/parse/quickstart)核实入口、RAM 权限、赠额及计费；由账号负责人自行决定开通。控制台本地体验上传和 REST API 的 file_url 是不同入口。
-- [百炼临时上传](https://help.aliyun.com/zh/model-studio/get-temporary-file-url)能接收私有合成 PNG，但官方将其限定于匹配的模型，且提示不要用于生产。解析端未实证可拉取该 URL。不要据此自动创建 OSS。若需私有 OSS，先由负责人核准费用，再选择中国内地地域、私有读写、阻止公共访问、最小权限、短生命周期；仅为测试对象生成[限时签名下载链接](https://help.aliyun.com/zh/oss/user-guide/how-to-obtain-the-url-of-a-single-object-or-the-urls-of-multiple-objects/)，按上文单文件映射验证。当前没有自动上传/自动签名功能。
-- 本版可先对已获同意的纯文本、Markdown、普通文本 PDF、简易 DOCX 与纯文字 PPTX 开放。要求图片和扫描件可检索时须另行通过 ParseX 真机验收，禁止将其标成已支持。
+- 本版已完成真实北京空间 ParseX Files API 私有上传、`oss://bailian/{file_id}` 提交、layout 字段映射、成功/失败/超时清理及合成专项样本验证；清理台账只在 Worker 及独立测试库使用，测试后删除。若新空间未开通 ParseX，提交仍会返回 401/403，图片、扫描件和复杂文档应保持明确 failed 并保留原件，不得静默入库不完整内容。首次启用前仍按[快速开始](https://help.aliyun.com/zh/model-studio/parse/quickstart)由账号负责人核实入口、权限、赠额与计费。控制台本地上传和 REST API 的 file_url 是不同入口。
+- Files API 是百炼临时私有文件服务（非公开永久链接），不用于公开分发；代码用后删除并补偿重试。若改用预签名私有 OSS，必须先由负责人核准费用与权限，按上文校验规则人工提供映射，不自动创建桶或签发 URL。
+- 本版解析路由：普通文本 PDF/简单 DOCX/PPTX/文本与标准 Markdown 表格走本地；PDF 中约 8% 以上且非装饰的图片、扫描/图形、栅格表格、乱码或极少有效文本（<8 个非空白字符）转 ParseX；小角标 Logo、单纯横线路径和单独空白页不触发远程；复杂 DOCX 表格/图片/合并单元格仍转 ParseX。双栏风险只标记 `multi_column_risk`，不保证顺序修复。所有未获安全通道的复杂件明确失败，不标成已支持。
 
 ## 更新顺序
 
@@ -66,10 +67,10 @@ docker load -i images.tar
 |DASHSCOPE_API_KEY|沿用已有北京百炼 Key，授权 text-embedding-v4|
 |POR_RAG_MILVUS_URI、POR_RAG_MILVUS_TOKEN|集群 HTTPS Endpoint 和 API Key，不能使用旧 BGE 库|
 |POR_RAG_COLLECTION、POR_RAG_ANALYZER、POR_RAG_INDEX_TYPE|ga_v4_personal_v1、chinese、AUTOINDEX。版本配置改变先建新集合，保留旧集合|
-|POR_RAG_WORKSPACE_ID、POR_RAG_SIGNED_URL_DIR|仅授权 ParseX 时配置，缺少时保持空|
+|POR_RAG_WORKSPACE_ID、POR_RAG_SIGNED_URL_DIR|仅授权 ParseX 时填写北京空间 ID 即可使用 Files API 私有上传；POR_RAG_SIGNED_URL_DIR 仅在已有预签名映射时可选配置，缺少时保持空|
 |POR_KNOWLEDGE_MAX_BYTES、POR_RAG_MAX_PAGES、POR_RAG_MAX_CHARS、POR_RAG_MAX_CHUNKS|默认 5242880、20、100000、300。DOCX 不保证可分页，另限制 ZIP 解压后 25 MiB、正文 XML 4 MiB 和图片 12 MP|
-|POR_RAG_TIMEOUT、POR_RAG_TASK_TIMEOUT、POR_RAG_RETRIES|单次 RPC 15 秒、每文档进程 180 秒、最多额外尝试 2 次。HTTP 超时不等于任务总超时|
-|POR_RAG_CHUNK_MAX_TOKENS、POR_RAG_EMBEDDING_BATCH_SIZE|默认目标 480，轻量分块换算 1440 字节预算，最终 8000 字节保护。默认每批 8 条，上限 10|
+|POR_RAG_TIMEOUT、POR_RAG_TASK_TIMEOUT、POR_RAG_RETRIES|单次 RPC 15 秒、每文档/每远程任务总超时 180 秒、最多额外尝试 2 次。HTTP 超时不等于任务总超时；轮询超时只续查持久化 parse_id，不重复提交；清理失败进台账重试|
+|POR_RAG_CHUNK_MAX_TOKENS、POR_RAG_EMBEDDING_BATCH_SIZE|默认业务目标 480（换算 1440 UTF-8 字节预算，最终序列化 8000 字节/输入保护，低于 v4 单行 8192 Token 上限）。默认每批 8 条，上限 10|
 |POR_RAG_MODE、POR_RAG_DIMENSION、POR_RAG_CONCURRENCY|此镜像固定 cloud、1024、1。开发可用 local 和原 rag 依赖组。生产镜像无本地推理权重|
 
 若 Zilliz 权限未确认，保持 false，可先部署只管理原件版本。准备启用时在 env 写 true，先检查，再安装。
@@ -98,7 +99,7 @@ worker backfill --owner "$owner"
 # 仅在明确授权后
 worker backfill --owner "$owner" --document "$document_id" --approve-external
 worker status
-# 仅在修复远端故障后重试已耗尽的删除任务
+# 仅在修复远端故障后重试已耗尽的删除任务及未完成的 ParseX 临时文件清理
 worker retry-cleanup
 docker stats --no-stream
 free -m
@@ -107,7 +108,7 @@ for service in api worker db; do
 done
 ```
 
-API 512 MiB、PG 256 MiB、Worker 320 MiB/0.8 CPU，内存与 swap 合计上限相同。以实际 MemAvailable 和容器事件为准，禁止并行补索引。若低于 300 MiB、出现 OOM、普通对话明显变慢或反复 429，先停 worker，检查状态和版本。进程退出可恢复任务，已经 checkpoint 的向量批次复用，外部 API 已接受但尚未落库的请求仍可能重复计费。
+API 512 MiB、PG 256 MiB、Worker 320 MiB/0.8 CPU，内存与 swap 合计上限相同。以实际 MemAvailable 和容器事件为准，禁止并行补索引。若低于 300 MiB、出现 OOM、普通对话明显变慢或反复 429，先停 worker，检查状态和版本。进程退出可恢复任务（孤儿 processing 会标记 failed 并允许手动重处理），已经 checkpoint 的向量批次复用；外部 API 已接受但尚未落库的请求仍可能重复计费。`worker status` 同时显示 `temp_files_pending`；确认凭据与网络后重跑 `worker retry-cleanup` 或让 Worker 周期补偿。
 
 ## 降级和回滚
 
@@ -117,4 +118,4 @@ API 512 MiB、PG 256 MiB、Worker 320 MiB/0.8 CPU，内存与 swap 合计上限�
 
 ## 开发复核
 
-`uv sync --locked --group cloud` 使用轻量依赖组。隔离本机 PostgreSQL 的 POR_TEST_DATABASE_URL 指向有建库权限的测试账户。运行 `uv run --locked --group cloud pytest -q`。云验收需另配北京 Key、Zilliz URI/Token，仓库根目录执行 `uv run --locked --group cloud python -m scripts.evaluate_cloud_rag --allow-synthetic-cloud`。仅用仓库冻结合成集，会有少量真实费用，创建并清理随机 ga_v4_eval_ 集合和本机临时测试库。结果在 .tmp/cloud-rag/ga_v4_eval_*/summary.json。脚本不读取生产数据库，运行前检查目标 endpoint 和测试权限。只使用本机 Standalone 时显式设 POR_RAG_MILVUS_URI=http://127.0.0.1:19530 且清空 token，结果不得标注为 Zilliz 验收。
+`uv sync --locked --group cloud` 使用轻量依赖组（含 PDFium、defusedxml、markdown-it、docling-core、PyMilvus、pypdfium2，不装 Torch/Transformers/Docling 全量）。隔离本机 PostgreSQL 的 POR_TEST_DATABASE_URL 指向有建库权限的测试账户。运行 `uv run --locked --group cloud pytest -q`，`uv run --locked --group cloud ruff check src scripts tests experiments`。云验收需另配北京 Key、Zilliz URI/Token 及需要时 `POR_RAG_WORKSPACE_ID`（真实 ParseX Files API），仓库根目录执行 `uv run --locked --group cloud python -m scripts.evaluate_cloud_rag --allow-synthetic-cloud`。仅用仓库冻结合成集，会有少量真实费用，创建并清理随机 ga_v4_eval_ 集合和本机临时测试库。结果在 .tmp/cloud-rag/ga_v4_eval_*/summary.json。脚本不读取生产数据库，运行前检查目标 endpoint 和测试权限。只使用本机 Standalone 时显式设 POR_RAG_MILVUS_URI=http://127.0.0.1:19530 且清空 token，结果不得标注为 Zilliz 验收。

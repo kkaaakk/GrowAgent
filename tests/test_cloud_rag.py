@@ -215,3 +215,282 @@ def test_parsex_pages(cloud, tmp_path, monkeypatch):
     d = parsing.parse_document(path, "png", s)
     assert d["text"] == "甲\n\n乙"
     assert [r["locator"]["page"] for r in d["segments"]] == [1, None]
+
+
+class _FakeResponse:
+    def __init__(self, status=200, payload=None, headers=None):
+        self.status_code = status
+        self._payload = payload
+        self.headers = headers or {}
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("no json")
+        return self._payload
+
+
+class _FakeParseClient:
+    def __init__(self, *args, **kwargs):
+        self.calls = []
+
+    def post(self, url, **kwargs):
+        self.calls.append(("POST", url, kwargs))
+        if url.endswith("/files"):
+            return _FakeResponse(
+                200,
+                {
+                    "id": "file-data-abc",
+                    "object": "file",
+                    "purpose": "data",
+                    "status": "processed",
+                },
+            )
+        if url.endswith("/submit"):
+            return _FakeResponse(200, {"data": {"biz_id": "parseX-abc"}})
+        if url.endswith("/result"):
+            return _FakeResponse(
+                200,
+                {
+                    "data": {
+                        "status": "success",
+                        "page_count": 2,
+                        "successful_parsing_num": 5,
+                        "layouts": [
+                            {
+                                "type": "title",
+                                "text": "标题\n",
+                                "markdownContent": "# 标题",
+                                "pageNum": 0,
+                                "pos": [
+                                    {"x": 10, "y": 20},
+                                    {"x": 110, "y": 20},
+                                    {"x": 110, "y": 40},
+                                    {"x": 10, "y": 40},
+                                ],
+                            },
+                            {
+                                "type": "text",
+                                "text": "正文",
+                                "markdownContent": "**正文**",
+                                "pageNum": 0,
+                            },
+                            {
+                                "type": "table",
+                                "text": "A B",
+                                "markdownContent": "| A | B |\n| --- | --- |",
+                                "pageNum": 1,
+                            },
+                            {
+                                "type": "text",
+                                "text": "   ",
+                                "markdownContent": "",
+                                "pageNum": 0,
+                            },
+                            {
+                                "type": "text",
+                                "text": "越界页",
+                                "pageNum": 5,
+                            },
+                        ],
+                    }
+                },
+            )
+        return _FakeResponse(404)
+
+    def delete(self, url, **kwargs):
+        self.calls.append(("DELETE", url, kwargs))
+        return _FakeResponse(200)
+
+    def close(self):
+        pass
+
+
+def test_parsex_files_upload_field_mapping_and_cleanup(cloud, tmp_path, monkeypatch):
+    from por.rag import parsex
+
+    s = cloud.model_copy(
+        update={"rag_workspace_id": "test", "rag_signed_url_dir": str(tmp_path / "links")}
+    )
+    path = DATA / "carol/手写面试笔记.png"
+    fake = _FakeParseClient()
+    monkeypatch.setattr(parsex.httpx, "Client", lambda *a, **k: fake)
+    events = []
+    parsed = parsing.parse_document(
+        path,
+        "png",
+        s,
+        on_upload=lambda file_id: events.append(("upload", file_id)),
+        on_submit=lambda task: events.append(("submit", task)),
+        on_cleanup=lambda file_id, error: events.append(("cleanup", file_id, error)),
+    )
+    assert parsed["method"] == "parsex"
+    assert events == [
+        ("upload", "file-data-abc"),
+        ("submit", "parseX-abc"),
+        ("cleanup", "file-data-abc", None),
+    ]
+    assert parsed["text"] == "标题\n\n正文\n\n| A | B |\n| --- | --- |\n\n越界页"
+    assert "# 标题" not in parsed["text"] and "**正文**" not in parsed["text"]
+    assert "A B" not in parsed["text"]
+    segments = parsed["segments"]
+    assert [x["locator"]["page"] for x in segments] == [1, 1, 2, None]
+    assert [x["locator"]["page_index"] for x in segments] == [0, 0, 1, 5]
+    assert segments[0]["locator"]["heading_path"] == ["标题"]
+    assert segments[1]["locator"]["heading_path"] == ["标题"]
+    assert segments[0]["locator"]["region"] == [10.0, 20.0, 110.0, 40.0]
+    assert segments[0]["locator"]["coordinate_system"] == "parsex_layout_pos"
+    assert segments[2]["item_type"] == "TableItem"
+    # Verify Files API upload and OSS URL validation path.
+    upload = next(call for call in fake.calls if call[1].endswith("/files"))
+    assert upload[2]["headers"]["X-DashScope-Inner-Include-Url"] == "true"
+    assert upload[2]["data"] == {"purpose": "data"}
+    submit = next(call for call in fake.calls if call[1].endswith("/submit"))
+    assert submit[2]["json"]["file_url"] == "oss://bailian/file-data-abc"
+    assert submit[2]["headers"]["X-DashScope-OssResourceResolve"] == "enable"
+    assert any(
+        method == "DELETE" and url.endswith("/files/file-data-abc")
+        for method, url, _ in fake.calls
+    )
+
+
+def test_parsex_submit_failure_cleans_upload_and_hides_details(cloud, tmp_path, monkeypatch):
+    from por.rag import parsex
+
+    s = cloud.model_copy(
+        update={"rag_workspace_id": "test", "rag_signed_url_dir": str(tmp_path)}
+    )
+    path = DATA / "carol/手写面试笔记.png"
+    calls = []
+
+    class Client(_FakeParseClient):
+        def post(self, url, **kwargs):
+            calls.append(("POST", url, kwargs))
+            if url.endswith("/files"):
+                return _FakeResponse(200, {"id": "file-data-abc"})
+            if url.endswith("/submit"):
+                return _FakeResponse(
+                    400,
+                    {
+                        "code": "FileUrlLegal",
+                        "message": "https://secret.example/signature?Signature=leak",
+                    },
+                )
+            return _FakeResponse(404)
+
+        def delete(self, url, **kwargs):
+            calls.append(("DELETE", url, kwargs))
+            return _FakeResponse(200)
+
+    monkeypatch.setattr(parsex.httpx, "Client", lambda *a, **k: Client())
+    events = []
+    with pytest.raises(CloudError) as info:
+        parsing.parse_document(
+            path,
+            "png",
+            s,
+            on_upload=lambda file_id: events.append(("upload", file_id)),
+            on_cleanup=lambda file_id, error: events.append(("cleanup", file_id, error)),
+        )
+    message = str(info.value)
+    assert "HTTP 400" in message and "FileUrlLegal" in message
+    assert "secret.example" not in message and "Signature" not in message
+    assert sum(1 for method, url, _ in calls if method == "POST" and url.endswith("/submit")) == 1
+    assert any(method == "DELETE" and url.endswith("/files/file-data-abc") for method, url, _ in calls)
+    assert events == [("upload", "file-data-abc"), ("cleanup", "file-data-abc", None)]
+
+
+def test_parsex_cleanup_failure_is_reported_and_resume_skips_submit(cloud, tmp_path, monkeypatch):
+    from por.rag import parsex
+
+    s = cloud.model_copy(
+        update={"rag_workspace_id": "test", "rag_signed_url_dir": str(tmp_path)}
+    )
+    path = DATA / "carol/手写面试笔记.png"
+    calls = []
+
+    class Client(_FakeParseClient):
+        def post(self, url, **kwargs):
+            calls.append(("POST", url, kwargs))
+            if url.endswith("/files"):
+                return _FakeResponse(200, {"id": "file-data-abc"})
+            if url.endswith("/submit"):
+                return _FakeResponse(200, {"data": {"biz_id": "parseX-abc"}})
+            if url.endswith("/result"):
+                return _FakeResponse(
+                    200,
+                    {
+                        "data": {
+                            "status": "success",
+                            "page_count": 1,
+                            "successful_parsing_num": 1,
+                            "layouts": [{"type": "text", "text": "正文", "pageNum": 0}],
+                        }
+                    },
+                )
+            return _FakeResponse(404)
+
+        def delete(self, url, **kwargs):
+            calls.append(("DELETE", url, kwargs))
+            return _FakeResponse(503, {"code": "Busy"})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(parsex.httpx, "Client", lambda *a, **k: Client())
+    monkeypatch.setattr(parsex.time, "sleep", lambda _: None)
+    cleanups = []
+    parsed = parsing.parse_document(
+        path, "png", s, on_cleanup=lambda file_id, error: cleanups.append((file_id, error))
+    )
+    assert parsed["text"] == "正文"
+    assert cleanups and cleanups[0][0] == "file-data-abc" and cleanups[0][1]
+    assert sum(1 for method, *_ in calls if method == "DELETE") == 3
+    # Resuming a saved remote task must not upload or submit again.
+    calls.clear()
+    parsed2 = parsing.parse_document(
+        path,
+        "png",
+        s,
+        parse_id="parseX-abc",
+        file_id="file-data-abc",
+        on_cleanup=lambda file_id, error: cleanups.append((file_id, error)),
+    )
+    assert parsed2["text"] == "正文"
+    assert not [call for call in calls if call[1].endswith("/files") or call[1].endswith("/submit")]
+    assert any(method == "DELETE" and url.endswith("/files/file-data-abc") for method, url, _ in calls)
+
+
+def test_parsex_poll_timeout_cleans_up(cloud, tmp_path, monkeypatch):
+    from por.rag import parsex
+
+    s = cloud.model_copy(
+        update={"rag_workspace_id": "test", "rag_signed_url_dir": str(tmp_path)}
+    )
+    path = DATA / "carol/手写面试笔记.png"
+    calls = []
+    ticks = iter([0, 20, 40, 60, 80, 100, 120, 140])
+
+    class Client(_FakeParseClient):
+        def post(self, url, **kwargs):
+            calls.append(("POST", url, kwargs))
+            if url.endswith("/files"):
+                return _FakeResponse(200, {"id": "file-data-abc"})
+            if url.endswith("/submit"):
+                return _FakeResponse(200, {"data": {"biz_id": "parseX-abc"}})
+            return _FakeResponse(200, {"data": {"status": "processing"}})
+
+        def delete(self, url, **kwargs):
+            calls.append(("DELETE", url, kwargs))
+            return _FakeResponse(200)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(parsex.httpx, "Client", lambda *a, **k: Client())
+    monkeypatch.setattr(parsex.time, "monotonic", lambda: next(ticks, 1000))
+    monkeypatch.setattr(parsex.time, "sleep", lambda _: None)
+    with pytest.raises(Exception) as info:
+        parsing.parse_document(path, "png", s)
+    assert type(info.value).__name__ == "RemoteTimeoutError"
+    assert any(method == "DELETE" and url.endswith("/files/file-data-abc") for method, url, _ in calls)
+    assert "secret" not in str(info.value)

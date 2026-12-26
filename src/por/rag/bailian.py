@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import time
 from functools import lru_cache
 
@@ -19,41 +20,77 @@ class CloudError(RuntimeError):
     """Only operator-safe messages may be exposed to users."""
 
 
-def post(client, url, payload, retries, *, submit=False):
+class TransientCloudError(CloudError):
+    """Retryable transport/rate-limit/server failure after bounded retries."""
+
+
+class RemoteTimeoutError(CloudError):
+    """A remote task did not finish before its wall-clock deadline."""
+
+
+_RETRYABLE = frozenset((429, 500, 502, 503, 504))
+_SAFE_CODE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+def _safe_code(response) -> str:
+    """Expose only a short machine error code, never response bodies or URLs."""
+    try:
+        body = response.json()
+    except Exception:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    value = str(body.get("code") or "")
+    return f"（{value}）" if _SAFE_CODE.fullmatch(value) else ""
+
+
+def post(client, url, payload, retries, *, submit=False, headers=None):
     key = os.getenv("DASHSCOPE_API_KEY")
     if not key:
         raise CloudError("百炼凭据未配置")
+    request_headers = {"Authorization": f"Bearer {key}", **(headers or {})}
     for attempt in range(retries + 1):
         delay = 2**attempt
         try:
-            response = client.post(
-                url, json=payload, headers={"Authorization": f"Bearer {key}"}
-            )
+            response = client.post(url, json=payload, headers=request_headers)
             if response.status_code == 200:
                 body = response.json()
                 if not isinstance(body, dict) or body.get("code"):
-                    raise CloudError("百炼服务返回异常")
+                    raise CloudError(
+                        "百炼服务返回异常" + _safe_code(response)
+                    )
                 return body
-            if response.status_code not in (429, 500, 502, 503, 504) or (
-                submit and response.status_code != 429
-            ):
+            retryable = response.status_code in _RETRYABLE
+            # Submitting a remote paid job twice after an ambiguous 5xx could
+            # create duplicate jobs. Only an explicit 429 is safe to retry.
+            if not retryable or (submit and response.status_code != 429):
                 raise CloudError(
-                    f"百炼请求失败 HTTP {response.status_code}，请检查权限及参数"
+                    f"百炼请求失败 HTTP {response.status_code}"
+                    + _safe_code(response)
+                    + "，请检查权限及参数"
                 )
             after = response.headers.get("Retry-After", "")
             if after.isdigit():
                 delay = max(delay, min(20, int(after)))
         except httpx.TransportError as exc:
             # Submitting twice after an ambiguous timeout could create two paid jobs.
-            if submit or not isinstance(
+            connect_only = isinstance(
                 exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
-            ):
+            )
+            if submit or not connect_only:
                 raise CloudError("百炼响应超时或中断，请核对任务后重试") from None
         except ValueError:
             raise CloudError("百炼响应格式错误") from None
         if attempt < retries:
             time.sleep(delay)
-    raise CloudError("百炼暂不可用或限流，请稍后重试")
+    raise TransientCloudError("百炼暂不可用或限流，请稍后重试")
+
+
+# text-embedding-v4 accepts at most 8192 tokens per input and 10 inputs per
+# request. A UTF-8 byte upper bound of 8000 is a conservative single-input
+# guard (byte-level tokenizers emit at most one token per byte) and prevents
+# silent server-side truncation without shipping a local tokenizer.
+MAX_EMBEDDING_INPUT_BYTES = 8000
 
 
 class BailianEmbedder:
@@ -63,7 +100,10 @@ class BailianEmbedder:
         self.total_tokens = 0
 
     def _encode(self, texts, kind):
-        if not texts or any(not x.strip() or len(x.encode()) > 8000 for x in texts):
+        if not texts or any(
+            not x.strip() or len(x.encode("utf8")) > MAX_EMBEDDING_INPUT_BYTES
+            for x in texts
+        ):
             raise CloudError("向量输入为空或过长，请重新分块")
         size = self.settings.rag_embedding_batch_size
         rows = []

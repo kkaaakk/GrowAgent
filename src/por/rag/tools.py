@@ -148,7 +148,7 @@ async def search_knowledge(
             "returned": len(rows),
             "candidate_k": outcome["candidate_k"],
             "latency_ms": outcome["latency_ms"],
-            "note": "证据已被本 Run 授权；需要全文时调用 read_evidence 或 read_document。",
+            "note": "以下仅是相似度最高的候选片段，不保证包含答案。证据已被本 Run 授权；需要全文时调用 read_evidence 或 read_document。若候选不支持结论，必须明确说明资料不足，不得把无关候选当作依据，也不得把资料未记载推断为事实否定；引用只使用真正支持结论的 evidence_id。",
         },
         ensure_ascii=False,
     )

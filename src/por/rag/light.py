@@ -228,8 +228,10 @@ def _pdf(path, s, anomalies=None):
                 images = []
                 paths = []
                 text_boxes = []
+                text_objects = 0
                 for obj in page.get_objects():
                     if obj.type == pdf.raw.FPDF_PAGEOBJ_TEXT:
+                        text_objects += 1
                         box = _bounds(obj, width, height)
                         if box:
                             text_boxes.append(box)
@@ -253,6 +255,10 @@ def _pdf(path, s, anomalies=None):
                 if len(paths) >= 40 and effective < 100:
                     raise NeedsLayout("pdf_complex_vectors")
                 if not body.strip():
+                    if text_objects:
+                        # Text objects exist but the text layer is empty/garbled
+                        # (platform font differences); never publish as blank.
+                        raise NeedsLayout("pdf_text_layer_unreadable")
                     # Truly blank page (no text, no image/table): skip, do not
                     # trigger remote parsing for one blank page in a document.
                     continue

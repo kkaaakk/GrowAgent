@@ -89,7 +89,7 @@ bash deploy/ops.sh compose logs --tail 40 worker
 bash deploy/ops.sh compose exec -T worker python -m por.rag.worker status
 ```
 
-install 校验包、保留已存在的站点文件、载入镜像、检查数据库。在 true 时先停止旧 Worker，执行一次性容器的 worker init，幂等创建/升级 por_app.knowledge_documents.indexed_version、por_app.rag_jobs，验证集合版本、索引和加载，再启动新服务。`compose up --wait` 会等待 API/DB 健康以及 Worker 本地心跳健康检查（`python -m por.rag.worker health`，不访问 HTTP 端口或付费服务）；空闲与长时间解析都不应被判失败，若等待超时先看 worker 日志与心跳文件。失败先停止发布；应用版本回滚按下方“降级和回滚”保留当前有效凭据，勿用旧 env 覆盖，勿绕过校验。默认 API_PORT=8000，脚本与已有 Nginx 上游一致时使用。确认原 HTTPS 域名、证书、Basic Auth、令牌注入、SSE 禁缓冲与联网开关未变。无需 Azure、Redis、额外宿主端口或服务器端构建。
+install 校验包、保留已存在的站点文件、载入镜像、检查数据库。在 true 时先停止旧 Worker，执行一次性容器的 worker init，幂等创建/升级 por_app.knowledge_documents.indexed_version、por_app.rag_jobs，验证集合版本、索引和加载，再启动新服务。`compose up --wait` 会等待 API/DB 健康以及 Worker 本地心跳健康检查（`python -m por.rag.heartbeat`，仅标准库读取本地心跳，不访问 HTTP 端口、数据库或付费服务；探针 interval/timeout 15s、retries 3、start_period 30s）；空闲与长时间解析都不应被判失败，若等待超时先看 worker 日志与心跳文件。失败先停止发布；应用版本回滚按下方“降级和回滚”保留当前有效凭据，勿用旧 env 覆盖，勿绕过校验。默认 API_PORT=8000，脚本与已有 Nginx 上游一致时使用。确认原 HTTPS 域名、证书、Basic Auth、令牌注入、SSE 禁缓冲与联网开关未变。无需 Azure、Redis、额外宿主端口或服务器端构建。
 
 4. 站点内先上传合成 Markdown，写入唯一编号及两个章节。观察 pending → processing → ready。重复上传返回相同 ID。分别验证无附件全库搜索、指定附件问答、关闭个人检索后普通 SSE、联网搜索、引用原文/章节/字符区间和 PDF 第二页。核对工具事件与引用 ID。删除后立即无法回查，等待清理完成再在云控制台按 owner 和 document_id 确认记录为零。只有不同可信身份才能验证多用户隔离，勿把共享站点密码当作多用户认证。若 ParseX 获批，再用合成表格与扫描图片验证，缺权限须显示 failed 并可重试。
 
@@ -110,7 +110,7 @@ for service in api worker db; do
 done
 ```
 
-API 512 MiB、PG 256 MiB、Worker 320 MiB/0.8 CPU，内存与 swap 合计上限相同。以实际 MemAvailable 和容器事件为准，禁止并行补索引。若低于 300 MiB、出现 OOM、普通对话明显变慢或反复 429，先停 worker，检查状态和版本。进程退出可恢复任务（孤儿 processing 会标记 failed 并允许手动重处理），已经 checkpoint 的向量批次复用；外部 API 已接受但尚未落库的请求仍可能重复计费。`worker status` 同时显示 `temp_files_pending`；确认凭据与网络后重跑 `worker retry-cleanup` 或让 Worker 周期补偿。
+API 512 MiB、PG 256 MiB、Worker 448 MiB/0.8 CPU，内存与 swap 合计上限相同。以实际 MemAvailable 和容器事件为准，禁止并行补索引。若低于 300 MiB、出现 OOM、普通对话明显变慢或反复 429，先停 worker，检查状态和版本。进程退出可恢复任务（孤儿 processing 会标记 failed 并允许手动重处理），已经 checkpoint 的向量批次复用；外部 API 已接受但尚未落库的请求仍可能重复计费。`worker status` 同时显示 `temp_files_pending`；确认凭据与网络后重跑 `worker retry-cleanup` 或让 Worker 周期补偿。
 
 ## 降级和回滚
 

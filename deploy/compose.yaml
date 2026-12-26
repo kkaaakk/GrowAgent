@@ -92,17 +92,17 @@ services:
       POR_RAG_SIGNED_URL_DIR: "${POR_RAG_SIGNED_URL_DIR:-}"
       POR_DB_POOL_SIZE: "2"
       POR_DB_MAX_OVERFLOW: "1"
-    mem_limit: 320m
-    memswap_limit: 320m
+    mem_limit: 448m
+    memswap_limit: 448m
     cpus: 0.8
     stop_grace_period: 20s
-    # Supervisor heartbeat check only: local file, no HTTP/API port or paid RPCs.
+    # Stdlib-only local heartbeat probe: no HTTP/DB imports or paid RPCs.
     healthcheck:
-      test: ["CMD", "python", "-m", "por.rag.worker", "health"]
-      interval: 10s
-      timeout: 5s
+      test: ["CMD", "python", "-m", "por.rag.heartbeat"]
+      interval: 15s
+      timeout: 15s
       retries: 3
-      start_period: 15s
+      start_period: 30s
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     volumes:

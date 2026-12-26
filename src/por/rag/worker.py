@@ -3,63 +3,28 @@
 import argparse
 import hashlib
 import logging
-import os
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import text
 
 from por.config import Settings
 from por.data_platform.documents import DocumentConflict, KnowledgeDocuments
+from por.rag.heartbeat import HEARTBEAT_MAX_AGE as HEARTBEAT_MAX_AGE
+from por.rag.heartbeat import (
+    health_check,
+    heartbeat_loop,
+    heartbeat_path,
+    write_heartbeat,
+)
+from por.rag.heartbeat import heartbeat_healthy as heartbeat_healthy
 
 log = logging.getLogger(__name__)
 DUE = """SELECT document_id FROM por_app.rag_jobs WHERE version=:version AND due<=now()
        ORDER BY due,document_id LIMIT 1"""
-HEARTBEAT_MAX_AGE = 90.0
-
-
-def heartbeat_path() -> Path:
-    configured = os.environ.get("POR_WORKER_HEARTBEAT", "").strip()
-    return Path(configured) if configured else Path(tempfile.gettempdir()) / "growagent-worker.heartbeat"
-
-
-def write_heartbeat(path: Path | None = None) -> None:
-    """Record that the long-running supervisor loop is alive."""
-    target = path or heartbeat_path()
-    target.write_text(f"{time.time():.3f}\n", encoding="ascii")
-
-
-def heartbeat_healthy(
-    path: Path | None = None, max_age: float = HEARTBEAT_MAX_AGE
-) -> bool:
-    """Fresh heartbeat means the supervisor is alive (even during a long child parse)."""
-    try:
-        value = float((path or heartbeat_path()).read_text(encoding="ascii").strip())
-    except (OSError, ValueError):
-        return False
-    age = time.time() - value
-    return -5.0 <= age <= max_age
-
-
-def heartbeat_loop(
-    path: Path | None = None, interval: float = 5.0, stop: threading.Event | None = None
-) -> None:
-    """Daemon loop; independent of per-document subprocess work and paid RPCs."""
-    target = path or heartbeat_path()
-    while stop is None or not stop.is_set():
-        try:
-            write_heartbeat(target)
-        except OSError:
-            log.warning("Worker heartbeat write failed")
-        if stop is not None:
-            stop.wait(interval)
-        else:
-            time.sleep(interval)
 
 
 def _record_upload(library, job, file_id):
@@ -415,13 +380,13 @@ def main():
     parser.add_argument("--document")
     parser.add_argument("--approve-external", action="store_true")
     args = parser.parse_args()
-    s = Settings.from_env()
     if args.command == "health":
-        # Container health probe: cheap, local-only, never calls paid services.
-        if not s.cloud or not s.rag_enabled or not heartbeat_healthy():
+        # Compatibility entrypoint; Compose calls the stdlib-only module instead.
+        if not health_check():
             raise SystemExit(1)
         print("ok")
         return
+    s = Settings.from_env()
     if not s.cloud or not s.rag_enabled:
         parser.error("Enable cloud RAG first")
     lib = KnowledgeDocuments.from_env(s)

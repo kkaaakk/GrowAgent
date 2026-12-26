@@ -40,19 +40,26 @@ class Provider:
         value = self.responses.pop(0)
         if value is None:
             return httpx.Response(503, json={"error": {"message": "unavailable"}})
-        msg = dict(role="assistant", content=value)
         finish = "stop"
-        if isinstance(value, list):
+        calls = None
+        if isinstance(value, dict):
+            msg = dict(role="assistant", content=value.get("content"))
+            calls = value.get("tools")
+        elif isinstance(value, list):
+            msg = dict(role="assistant", content=None)
+            calls = value
+        else:
+            msg = dict(role="assistant", content=value)
+        if calls is not None:
             finish = "tool_calls"
             msg.update(
-                content=None,
                 tool_calls=[
                     dict(
-                        id="call_" + name,
+                        id=f"call_{name}_{len(self.requests)}",
                         type="function",
                         function=dict(name=name, arguments=json.dumps(args)),
                     )
-                    for name, args in value
+                    for name, args in calls
                 ],
             )
         return httpx.Response(
@@ -131,7 +138,7 @@ def test_citation_resolution_requires_real_evidence():
 
 def test_session_title_rename_history_binding_and_failed_runs(service):
     c, sid, p = service
-    long_message = "请结合我的资料分析数据分析实习岗位需要重点准备什么？"
+    long_message = "请分析数据分析实习岗位需要重点准备哪些能力与项目经历？"
     p.responses = ['{"route":"learning"}', "first answer", '{"route":"learning"}', "second answer"]
     first_turn = body(sid, long_message)
     first = c.post("/chat", json=first_turn).json()
@@ -626,3 +633,340 @@ def test_wiki_changes_pending_after_commit_failure_are_backfilled_on_retry(servi
             turn.committed = True
 
     c.portal.call(scenario)
+
+
+def test_wiki_failure_and_retry_keep_primary_answer(service):
+    c, sid, p = service
+    answer = "星港计划由数智中心发起，平台架构师为顾清。"
+    good = (
+        "---\ntitle: 星港计划\nsummary: 平台架构师\n---\n\n"
+        "# 星港计划\n\n由数智中心发起，平台架构师为顾清。\n"
+    )
+    # First Wiki write fails validation, the model retries and then acknowledges.
+    p.responses = [
+        '{"route":"manager"}',
+        {
+            "content": answer,
+            "tools": [("write_file", {"path": "wiki/star.md", "content": "---\ntitle: [broken\n---\nbody"})],
+        },
+        {"tools": [("write_file", {"path": "wiki/star.md", "content": good})]},
+        "✅ 已创建 Wiki 页面 wiki/star.md。",
+    ]
+    result = c.post("/chat", json=body(sid, "总结星港计划并保存到 Wiki")).json()
+    assert result["status"] == "completed"
+    assert result["answer"] == answer
+    assert [item["path"] for item in result["wiki_updates"]] == ["star.md"]
+    detail = c.get("/runs/" + result["run_id"]).json()
+    assert [item["path"] for item in detail["wiki_updates"]] == ["star.md"]
+    assert [m["content"] for m in c.get(f"/sessions/{sid}/history").json() if m["role"] == "assistant"] == [answer]
+
+    # Failure without a successful retry still keeps the answer and reports it.
+    sid2 = c.post("/sessions").json()["session_id"]
+    p.responses = [
+        '{"route":"manager"}',
+        {
+            "content": answer,
+            "tools": [("write_file", {"path": "wiki/bad.md", "content": "---\ntitle: [broken\n---\nbody"})],
+        },
+        "保存 Wiki 失败：页面元数据格式无效。",
+    ]
+    failed_save = c.post("/chat", json=body(sid2, "总结星港计划并保存到 Wiki")).json()
+    assert failed_save["answer"].startswith(answer)
+    assert "保存 Wiki 失败" in failed_save["answer"]
+    assert failed_save["wiki_updates"] == []
+    history = c.get(f"/sessions/{sid2}/history").json()
+    assert history[-1]["content"] == failed_save["answer"]
+
+
+def fake_search_outcome(rows=None):
+    return {
+        "query": "q",
+        "results": rows or [],
+        "candidate_k": 20,
+        "returned": len(rows or []),
+        "latency_ms": 5.0,
+    }
+
+
+def star_chunk():
+    return {
+        "rank": 1,
+        "chunk_id": "doc-0000-abc",
+        "document_id": "doc-star",
+        "document_title": "星港计划",
+        "file_type": "md",
+        "chunk_index": 0,
+        "text": "星港计划预算 486 万元，2027-03-15 上线。",
+        "locator": {"section": "预算", "spans": [{"char_start": 0, "char_end": 20}]},
+        "score": 0.9,
+        "retrieval": "hybrid_rrf",
+        "token_count": 16,
+    }
+
+
+def test_valid_prefix_and_fabricated_citations_are_normalized(service, monkeypatch):
+    c, sid, p = service
+    from por.data_platform import evidence as evidence_store
+    from por.rag import service as rag_service
+    from por.rag import tools as rag_tools
+
+    row = star_chunk()
+    record = evidence_store.record_result(
+        "synthetic_internal",
+        f"{row['document_title']} · {row['chunk_id']}",
+        row["text"],
+        rag_tools._source(row),
+        document_id=row["document_id"],
+        chunk_id=row["chunk_id"],
+    )
+    expected = record.id
+    monkeypatch.setattr(
+        rag_service,
+        "search_documents",
+        lambda *args, **kwargs: fake_search_outcome([row]),
+    )
+    short = expected[: len("KB-") + 6]
+    p.responses = [
+        '{"route":"learning"}',
+        [("search_knowledge", {"query": "星港计划预算"})],
+        f"预算为 486 万元 [{short}]，模板示例 [KB-3f9a1c2b] 无效。",
+    ]
+    result = c.post("/chat", json=body(sid, "根据我的资料，星港计划预算多少？")).json()
+    assert result["answer"] == f"预算为 486 万元 [{expected}]，模板示例  无效。"
+    assert result["citations"] == {"cited": [expected], "invalid": ["kb-3f9a1c2b"]}
+    history = c.get(f"/sessions/{sid}/history").json()
+    assert history[-1]["content"] == result["answer"]
+    refs = c.get("/runs/" + result["run_id"] + "/references").json()
+    assert refs["cited_count"] == 1 and refs["items"][0]["cited"] is True
+    assert refs["invalid_citations"] == ["kb-3f9a1c2b"]
+    assert all("3f9a1c2b" not in item["id"] for item in refs["items"])
+
+    # Plain (unbracketed) IDs and ambiguous/invalid tokens are not citations.
+    known = [expected, "KB-abcdef0123456789abcdef01", "KB-abcdef019999999999999999"]
+    cleaned, report = citations.sanitize(
+        f"裸 ID {expected} 不算；前缀 [KB-abcdef01] 歧义；[WEB-12345678] 未知；[search_knowledge_0] 工具序号",
+        known,
+    )
+    assert expected in cleaned and "[KB-abcdef01]" not in cleaned and "[WEB-12345678]" not in cleaned
+    assert "search_knowledge_0" not in cleaned
+    assert report == {
+        "cited": [],
+        "invalid": ["kb-abcdef01", "web-12345678", "search_knowledge_0"],
+    }
+    labeled, labeled_report = citations.sanitize(
+        f"结论 [evidence_id: {expected}] 与 [evidence_id: search_knowledge_0]。", [expected]
+    )
+    assert labeled == f"结论 [{expected}] 与 。"
+    assert labeled_report == {"cited": [expected], "invalid": ["search_knowledge_0"]}
+    missing, missing_report = citations.sanitize("未找到[evidence_id: not_found]。", [expected])
+    assert missing == "未找到。"
+    assert missing_report == {"cited": [], "invalid": ["not_found"]}
+
+
+def test_prompts_do_not_expose_copyable_example_ids():
+    import re
+
+    from por import agents
+
+    prompts = [
+        agents.COMMON,
+        agents.PERSONAL_PROMPT,
+        agents.PERSONAL_DISABLED_PROMPT,
+        agents.WEB_DISABLED_PROMPT,
+        agents.ROUTER,
+        *agents.SPECIALTIES.values(),
+    ]
+    for prompt in prompts:
+        assert not re.search(r"\[(?:KB|WEB|MCP)-[0-9a-fA-F]{2,}\]", prompt)
+
+
+def test_short_question_with_ready_attachment_forces_retrieval(service, monkeypatch):
+    c, sid, p = service
+    from por.data_platform.documents import KnowledgeDocuments
+    from por.rag import service as rag_service
+
+    def fake_get(self, owner, document_id):
+        return {
+            "document_id": document_id,
+            "user_id": owner,
+            "title": "星港计划",
+            "file_type": "md",
+            "processing_status": "ready",
+        }
+
+    monkeypatch.setattr(KnowledgeDocuments, "get", fake_get)
+    calls = []
+
+    def search(settings, user_id, query, **kwargs):
+        calls.append({"user": user_id, "query": query, **kwargs})
+        return fake_search_outcome([star_chunk()])
+
+    monkeypatch.setattr(rag_service, "search_documents", search)
+    p.responses = [
+        '{"route":"manager"}',
+        "星港计划预算 500 万元。",  # discarded: no retrieval attempt
+        [("search_knowledge", {"query": "星港计划 预算"})],
+        "星港计划预算 486 万元。",
+    ]
+    result = c.post(
+        "/chat", json=body(sid, "预算多少？", attachments=["doc-star"])
+    ).json()
+    assert result["status"] == "completed"
+    assert result["answer"] == "星港计划预算 486 万元。"
+    assert calls and calls[0]["document_ids"] == ["doc-star"]
+    retry = json.dumps(p.requests[2], ensure_ascii=False)
+    assert "上一轮没有调用任何资料工具" in retry
+    assert "星港计划预算 500 万元" not in retry
+    assert "search_knowledge" in tool_names(p.requests[2])
+    history = c.get(f"/sessions/{sid}/history").json()
+    assert [m["content"] for m in history] == ["预算多少？", "星港计划预算 486 万元。"]
+    detail = c.get("/runs/" + result["run_id"]).json()
+    assert any(step["name"] == "search_knowledge" for step in detail["trace"])
+
+
+def test_explicit_personal_request_and_followup_force_retrieval(service, monkeypatch):
+    c, sid, p = service
+    from por.rag import service as rag_service
+    from por.sessions import sdk_session
+
+    calls = []
+
+    def search(settings, user_id, query, **kwargs):
+        calls.append(kwargs)
+        return fake_search_outcome([])
+
+    monkeypatch.setattr(rag_service, "search_documents", search)
+    p.responses = [
+        '{"route":"manager"}',
+        "没有证据的猜测回答",
+        [("search_knowledge", {"query": "玻璃计划 首席法务顾问"})],
+        "资料中没有记载玻璃计划的首席法务顾问。",
+    ]
+    result = c.post(
+        "/chat", json=body(sid, "根据我的个人资料，玻璃计划的首席法务顾问是谁？")
+    ).json()
+    assert result["answer"] == "资料中没有记载玻璃计划的首席法务顾问。"
+    assert calls and calls[0]["document_ids"] is None
+
+    # A short follow-up to a previous personal-evidence answer also retrieves first.
+    async def prepare():
+        await app.state.store.prepare()
+        await sdk_session(app.state.store.engine, sid).add_items(
+            [
+                {"role": "user", "content": "星港计划预算多少？"},
+                {"role": "assistant", "content": "486 万元 [KB-6b1e78336570cb66672194d8]。"},
+            ]
+        )
+
+    c.portal.call(prepare)
+    p.responses = [
+        '{"route":"manager"}',
+        "没有检索的回答",
+        [("search_knowledge", {"query": "星港计划 负责人"})],
+        "资料中没有记载负责人。",
+    ]
+    followup = c.post("/chat", json=body(sid, "第二页呢？")).json()
+    assert followup["answer"] == "资料中没有记载负责人。"
+    assert len(calls) == 2
+
+
+def test_plain_questions_and_disabled_retrieval_are_not_forced(service):
+    c, sid, p = service
+    p.responses = ['{"route":"learning"}', "HTTP 缓存是复用响应的机制。"]
+    plain = c.post("/chat", json=body(sid, "用一句话解释什么是 HTTP 缓存。")).json()
+    assert plain["answer"] == "HTTP 缓存是复用响应的机制。"
+    assert len(p.requests) == 2
+    # First-turn short question without attachment or prior material is not forced.
+    p.responses = ['{"route":"manager"}', "需要更多上下文。"]
+    short = c.post("/chat", json=body(sid, "预算多少？")).json()
+    assert short["answer"] == "需要更多上下文。"
+    assert len(p.requests) == 4
+    # User-disabled personal retrieval: tools absent and no forced retry.
+    p.responses = ['{"route":"manager"}', "本轮未开启个人资料检索。"]
+    off = c.post(
+        "/chat",
+        json=body(
+            sid,
+            "根据我的个人资料，星港计划的预算是多少？",
+            options={"retrieval": {"personal": False, "web": False}},
+        ),
+    ).json()
+    assert off["answer"] == "本轮未开启个人资料检索。"
+    assert len(p.requests) == 6
+    assert "search_knowledge" not in tool_names(p.requests[-1])
+
+
+def test_retrieval_requirement_matrix():
+    from por.agents import needs_personal_evidence
+    from por.harness import RunMemory
+
+    settings = Settings(provider="dashscope", model="fixture")
+    run = RunMemory(str(uuid4()), settings, "alice", str(uuid4()))
+    for question in ("预算多少？", "负责人是谁？", "什么时候上线？", "第二页呢？"):
+        assert needs_personal_evidence(run, question, True)
+        assert not needs_personal_evidence(run, question, False)
+    for question in ("用一句话解释什么是 HTTP 缓存。", "今天适合跑步吗？"):
+        assert not needs_personal_evidence(run, question, True)
+    assert needs_personal_evidence(run, "根据我的个人资料，星港计划预算多少？", False)
+    run.attachments = [{"document_id": "doc", "processing_status": "ready"}]
+    assert needs_personal_evidence(run, "预算多少？", False)
+    run.attachments = [{"document_id": "doc", "processing_status": "pending"}]
+    assert not needs_personal_evidence(run, "预算多少？", False)
+    run.attachments = [{"document_id": "doc", "processing_status": "ready"}]
+    run.retrieval_personal = False
+    assert not needs_personal_evidence(run, "预算多少？", True)
+
+
+def test_wiki_answer_selection_keeps_user_answer_not_preamble():
+    from por.chat import select_answer
+
+    answer = "星港计划预算 486 万元，负责人陈默。"
+    full = answer + "\n\n已写入 Wiki 页面 wiki/star.md，后续可查阅。"
+    # A post-write full answer is preferred over a pre-write save preamble.
+    preamble = "未找到已有 Wiki 页面，我将新建一个页面 `wiki/star.md`。"
+    assert (
+        select_answer(
+            [
+                {"text": preamble, "epoch": 0, "wiki_failed": False},
+                {"text": full, "epoch": 1, "wiki_failed": False},
+            ]
+        )
+        == full
+    )
+    # A short save confirmation after the answer must not replace the answer.
+    assert (
+        select_answer(
+            [
+                {"text": answer, "epoch": 0, "wiki_failed": False},
+                {"text": "✅ 已成功创建 Wiki 页面 wiki/star.md。", "epoch": 1, "wiki_failed": False},
+            ]
+        )
+        == answer
+    )
+    # Failure notice is preserved without dropping the primary answer.
+    selected = select_answer(
+        [
+            {"text": answer, "epoch": 0, "wiki_failed": False},
+            {"text": "保存 Wiki 失败：元数据格式无效。", "epoch": 1, "wiki_failed": True},
+        ]
+    )
+    assert selected.startswith(answer) and "保存 Wiki 失败" in selected
+    # Real-world shape: process narration, answer, save preamble, post-write note.
+    note = "已成功创建 Wiki 页面 `wiki/star.md`，沉淀星港计划的关键信息：预算 486 万元。"
+    selected = select_answer(
+        [
+            {"text": "我需要先检索星港计划的资料。", "epoch": 0, "wiki_failed": False},
+            {"text": answer + " 我将沉淀到 Wiki。", "epoch": 0, "wiki_failed": False},
+            {"text": "未在 wiki/ 中找到已有页面，我将新建该页面。", "epoch": 0, "wiki_failed": False},
+            {"text": note, "epoch": 1, "wiki_failed": False},
+        ]
+    )
+    assert selected == answer + " 我将沉淀到 Wiki。"
+    # Without a real pre-write answer, the post-write message is better than narration.
+    selected = select_answer(
+        [
+            {"text": "我需要先检索相关页面并新建 Wiki。", "epoch": 0, "wiki_failed": False},
+            {"text": note, "epoch": 1, "wiki_failed": False},
+        ]
+    )
+    assert selected == note

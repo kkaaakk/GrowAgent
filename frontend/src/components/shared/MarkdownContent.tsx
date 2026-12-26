@@ -5,7 +5,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
-import { citationNumber, linkCitations, shortCitationLabel } from "@/lib/citations";
+import { citationNumber, linkCitations } from "@/lib/citations";
 import { cn, copyText } from "@/lib/utils";
 import type { ReferenceItem } from "@/types/api";
 
@@ -92,7 +92,12 @@ function buildComponents(
       if (href?.startsWith("grow-ref:")) {
         const token = href.slice("grow-ref:".length);
         const number = citationNumber(token, references);
-        const label = number != null ? String(number) : shortCitationLabel(token);
+        if (number == null) {
+          // A citation that matches no real reference is fabricated or stale:
+          // never present it as a source chip.
+          return null;
+        }
+        const label = String(number);
         if (onCitationClick) {
           return (
             <button
@@ -104,7 +109,7 @@ function buildComponents(
                 onCitationClick(token);
               }}
               title={`查看引用来源 ${token}`}
-              aria-label={`查看引用来源 ${number ?? token}`}
+              aria-label={`查看引用来源 ${label}`}
             >
               {label}
             </button>
@@ -146,7 +151,7 @@ export interface MarkdownContentProps {
   className?: string;
   /** Show a streaming caret at the end of the rendered document. */
   streaming?: boolean;
-  /** Resolve and render `[KB-xxxxxxxx]` citation tokens as clickable chips. */
+  /** Resolve and render bracketed evidence IDs as clickable chips. */
   references?: ReferenceItem[];
   onCitationClick?: (token: string) => void;
 }

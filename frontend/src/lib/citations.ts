@@ -6,7 +6,7 @@ const CITATION_MARKER = new RegExp(`\\[(${CITATION_TOKEN_SOURCE})\\](?!\\()`, "g
 const CODE_SEGMENT = /(```[\s\S]*?```|`[^`\n]*`)/g;
 
 /**
- * Turn `[KB-3f9a1c2b]` tokens outside code spans/fences into internal markdown
+ * Turn bracketed `[KB-<id>]` tokens outside code spans/fences into internal markdown
  * links (`grow-ref:...`) that MarkdownContent renders as clickable citations.
  */
 export function linkCitations(markdown: string): string {

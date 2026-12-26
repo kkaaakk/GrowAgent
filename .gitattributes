@@ -5,3 +5,10 @@
 *.jpg binary
 *.jpeg binary
 *.tar binary
+# Linux deployment inputs must stay LF even when checked out on Windows.
+*.sh text eol=lf
+deploy/package.ps1 text eol=lf
+deploy/*.yaml text eol=lf
+deploy/*.sql text eol=lf
+deploy/*.conf text eol=lf
+deploy/env.example text eol=lf

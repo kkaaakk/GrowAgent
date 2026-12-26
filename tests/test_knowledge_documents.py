@@ -466,3 +466,39 @@ def test_parsex_temp_ledger_and_orphan_processing_recovery(library, monkeypatch)
     worker.recover_orphaned_processing(lib)
     status = lib.status("alice", orphan)
     assert status["status"] == "failed" and "重新处理" in status["error"]
+
+
+def test_blank_image_fails_with_clear_error_and_keeps_original(library, monkeypatch):
+    from io import BytesIO
+    from unittest.mock import Mock
+
+    from PIL import Image
+
+    from por.data_platform.documents import KnowledgeDocuments
+    from por.rag import milvus, worker
+
+    c, db, _ = library
+    monkeypatch.setenv("POR_RAG_MODE", "cloud")
+    monkeypatch.setenv("POR_ENABLE_RAG", "true")
+    lib = KnowledgeDocuments.from_env()
+    buffer = BytesIO()
+    Image.new("RGB", (320, 240), "white").save(buffer, format="PNG")
+    data = buffer.getvalue()
+    created = c.post(COLLECTION, files={"file": ("blank.png", data)})
+    assert created.status_code == 201
+    doc_id = created.json()["document_id"]
+    assert created.json()["document"]["processing_status"] == "pending"
+    idx = Mock()
+    monkeypatch.setattr(milvus, "index", lambda settings: idx)
+    assert worker.once(lib)
+    status = lib.status("alice", doc_id)
+    assert status["status"] == "failed"
+    assert "空白" in status["error"]
+    idx.upsert_document.assert_not_called()
+    original = c.get(f"{COLLECTION}/{doc_id}/file")
+    assert original.status_code == 200 and original.content == data
+    retry = c.post(f"{COLLECTION}/{doc_id}/reprocess")
+    assert retry.status_code == 200
+    assert retry.json()["processing_status"] == "pending"
+    with db.connect() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM por_app.rag_jobs")) == 1

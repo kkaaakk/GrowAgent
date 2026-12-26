@@ -328,3 +328,25 @@ uv run --group rag python scripts/smoke_phase03.py
 ```powershell
 uv run --locked python scripts/smoke_growth.py
 ```
+
+## 云端生产模式与可靠性约束（2026-12 生产适配）
+
+线上默认以 `POR_RAG_MODE=cloud` 运行轻量云端 RAG：本地使用 PDFium、轻量 OOXML/Markdown 与字节预算分块，扫描件/图片/复杂版面走百炼 ParseX（DashScope Files API 私有上传，解析后清理），向量使用百炼 `text-embedding-v4`（1024 维），检索使用 Zilliz Cloud 的 Dense + BM25 + RRF，入库由 PostgreSQL 任务表驱动的独立 Worker 完成。完整本地 RAG（Docling、本地 BGE-M3、本地 Milvus、可选 Reranker）继续保留在 `rag` 依赖组与历史评测文档中，用于实验对照，不再作为生产默认。
+
+- **空白图片本地拦截**：PNG/JPEG 在远程解析前用 Pillow 统计灰度对比度，仅对近乎纯色/无可见内容的图片直接返回失败并保留原件；稀疏文字、手写笔记、浅色扫描件与普通截图继续走远程解析。检测不依赖虚构文本关键词，也不调用视觉模型。
+- **回答与 Wiki 分离**：Agent 在已输出回答后调用 `write_file` / `edit_file` 时，后续简短的 Wiki 确认不再覆盖最终回答；服务端按工具调用轮次选择主回答，重写 SDK 会话的最后一条可见 assistant 消息，使 SSE、`done.answer`、引用结果与会话历史一致。Wiki 写入失败会在回答末尾保留失败说明，写入记录和补写机制不变。
+- **引用规范**：业务提示词不包含具体示例 evidence ID。模型必须把本轮工具返回的完整 evidence ID 放在英文方括号中；`por.citations.sanitize` 把唯一前缀改写为完整 ID、剔除无效/伪造/抄自模板的引用并记录审计列表，前端对被服务端放行的未知引用也不再渲染成来源标签。裸文本 ID 不算引用。
+- **检索纪律**：`needs_personal_evidence` 在三种情况下要求先获取资料证据：本轮带已就绪附件、消息明确指向个人资料/附件/简历等材料、或上一轮助手回答引用过个人资料证据且当前是极短追问（如“预算多少？”“负责人是谁？”“第二页呢？”）。纯闲聊、通用知识以及首轮无上下文的短问句不强制检索。若一次生成未调用任何资料工具，服务端会回滚该轮会话并带系统约束重跑一次；关闭个人检索时工具不暴露且不触发该约束，附件范围始终限定在本轮附件内。
+- **Worker 健康检查与内存**：`python -m por.rag.worker serve` 的监督进程由独立心跳线程每 5 秒刷新 `/tmp/growagent-worker.heartbeat`；`python -m por.rag.worker health` 只读本地心跳（默认 90 秒有效期），不访问 HTTP 端口、数据库或付费云服务。Compose 中 Worker 使用该命令作为健康检查，`docker compose up --wait` 可等待 Worker 就绪；长时间解析子进程不会造成误判。Worker 读取原件校验和与预签名映射哈希均按块流式计算，避免整文件加载；解析在子进程中执行，进程退出释放全部解析器与向量内存。
+- **部署包校验**：`deploy/package.ps1` 兼容 Windows 打包宿主 5.1 与 7+，先规范化 `VERSION`、`SHA256SUMS`、`deploy/*` 为 LF + UTF-8 无 BOM，再计算并自检 SHA256；`deploy/ops.sh verify` 会显式拒绝 CRLF 的 `VERSION`/`SHA256SUMS`/`ops.sh` 并执行 `sha256sum -c`。更新前先运行 `bash deploy/ops.sh verify`。
+- **回滚与凭据**：应用版本回滚只回退代码镜像与前端，保留当前 `/srv/growagent/.env`（尤其有效的 `DASHSCOPE_API_KEY`）与数据卷；凭据轮换单独进行。仅当旧版本必须回退数据库结构且已有完整备份时，才按隔离恢复流程处理，不以恢复旧环境文件的方式回退 Key。
+
+云端模式本地校验命令（不访问线上服务）：
+
+```bash
+uv sync --locked --group cloud
+uv run --locked --group cloud ruff check src scripts tests experiments
+uv run --locked --group cloud pytest -q
+```
+
+真实云服务验收仅使用冻结合成资料与独立测试资源，执行 `uv run --locked --group cloud python -m scripts.evaluate_cloud_rag --allow-synthetic-cloud` 后清理临时集合与数据库；不要对生产库或存量资料自动补索引。

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import os
@@ -19,7 +18,7 @@ from por.rag.bailian import (
     TransientCloudError,
     post,
 )
-from por.rag.parsing import ParseError
+from por.rag.parsing import ParseError, sha256_file
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +51,7 @@ def _presigned_source(path: Path, s) -> str | None:
     """Read a trusted operator-provisioned short-lived HTTPS OSS mapping, if any."""
     if not s.rag_signed_url_dir:
         return None
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = sha256_file(path)
     # Only a trusted operator can provision this read-only mapping. Never use source_url.
     link = Path(s.rag_signed_url_dir) / (digest + ".url")
     if not link.exists():

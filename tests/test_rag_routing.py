@@ -158,3 +158,107 @@ def test_long_multilingual_chunks_stay_under_embedding_guard(cloud):
     assert all(c["token_count"] == len(c["text"].encode("utf8")) for c in chunks)
     assert all(c["locator"]["token_count_unit"] == "utf8_bytes_upper_bound" for c in chunks)
     assert all(q == "exact" for c in chunks for q in c["span_quality"])
+
+
+def _text_image(kind: str):
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    random = __import__("random")
+    random.seed(7)
+    try:
+        font = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 28)
+    except Exception:
+        font = ImageFont.load_default()
+    if kind == "sparse":
+        image = Image.new("RGB", (900, 600), "white")
+        ImageDraw.Draw(image).text((60, 80), "Meeting notes", fill=(20, 20, 20), font=font)
+        return image
+    if kind == "handwritten":
+        image = Image.new("RGB", (900, 1200), "white")
+        draw = ImageDraw.Draw(image)
+        for _ in range(260):
+            x, y = random.randint(60, 780), random.randint(60, 1080)
+            points = [(x, y)]
+            for _ in range(5):
+                x += random.randint(-22, 26)
+                y += random.randint(-14, 16)
+                points.append((x, y))
+            draw.line(points, fill=(25, 35, 120), width=3)
+        return image.filter(ImageFilter.GaussianBlur(0.6))
+    if kind == "pale_scan":
+        image = Image.new("RGB", (800, 1000), (250, 248, 240))
+        draw = ImageDraw.Draw(image)
+        for row in range(12):
+            draw.line([(60, 100 + row * 60), (740, 100 + row * 60)], fill=(205, 200, 190), width=3)
+        return image
+    if kind == "resume":
+        image = Image.new("RGB", (1000, 1400), "white")
+        draw = ImageDraw.Draw(image)
+        for row in range(30):
+            draw.text(
+                (60, 60 + row * 40),
+                "Resume Project Experience Python FastAPI PostgreSQL",
+                fill=(30, 30, 30),
+                font=font,
+            )
+        return image
+    image = Image.new("RGB", (1200, 800), (245, 246, 248))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 0, 1200, 56], fill=(30, 60, 90))
+    draw.rectangle([40, 90, 420, 760], fill=(255, 255, 255))
+    for row in range(15):
+        draw.text((60, 110 + row * 42), f"List item {row} description", fill=(40, 40, 40), font=font)
+    return image
+
+
+def test_blank_and_solid_images_fail_locally_before_remote(cloud, tmp_path):
+    import numpy as np
+    from PIL import Image
+
+    blank = tmp_path / "blank.png"
+    Image.new("RGB", (800, 600), "white").save(blank)
+    with pytest.raises(parsing.EmptyDocument, match="空白"):
+        parsing.parse_document(blank, "png", cloud)
+
+    transparent = tmp_path / "transparent.png"
+    Image.new("RGBA", (640, 480), (255, 255, 255, 0)).save(transparent)
+    with pytest.raises(parsing.EmptyDocument):
+        parsing.parse_document(transparent, "png", cloud)
+
+    solid = tmp_path / "solid.jpg"
+    Image.new("RGB", (640, 480), (32, 90, 180)).save(solid, quality=90)
+    with pytest.raises(parsing.EmptyDocument):
+        parsing.parse_document(solid, "jpg", cloud)
+
+    noise = np.clip(
+        np.full((600, 800), 255, dtype=np.int16)
+        + np.random.default_rng(3).integers(-2, 3, (600, 800)),
+        0,
+        255,
+    ).astype(np.uint8)
+    noisy = tmp_path / "noisy.jpg"
+    Image.fromarray(noise, "L").save(noisy, quality=60)
+    with pytest.raises(parsing.EmptyDocument):
+        parsing.parse_document(noisy, "jpg", cloud)
+
+    # One clearly visible mark is not "blank": keep the existing remote route.
+    speck = tmp_path / "speck.png"
+    image = Image.new("RGB", (800, 600), "white")
+    image.putpixel((400, 300), (0, 0, 0))
+    image.save(speck)
+    with pytest.raises(parsing.ParseError, match="ParseX"):
+        parsing.parse_document(speck, "png", cloud)
+
+
+def test_sparse_text_notes_and_screenshots_are_not_misjudged_blank(cloud, tmp_path):
+    for kind, suffix in (
+        ("sparse", "png"),
+        ("handwritten", "jpg"),
+        ("pale_scan", "png"),
+        ("resume", "png"),
+        ("screenshot", "png"),
+    ):
+        path = tmp_path / f"{kind}.{suffix}"
+        _text_image(kind).save(path)
+        with pytest.raises(parsing.ParseError, match="ParseX"):
+            parsing.parse_document(path, suffix, cloud)

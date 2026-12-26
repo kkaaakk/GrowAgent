@@ -16,7 +16,7 @@
 - 已用杭州 Free 的独立临时集合验证 PyMilvus、chinese、BM25 Function、双 AUTOINDEX、RRF、用户与附件过滤、插入、删除、超时及重新连接。不得把测试集合名当作生产集合。新建 ga_v4_ 前缀集合，模型、解析版本或分块配置变更时另选名称。
 - 本版已完成真实北京空间 ParseX Files API 私有上传、`oss://bailian/{file_id}` 提交、layout 字段映射、成功/失败/超时清理及合成专项样本验证；清理台账只在 Worker 及独立测试库使用，测试后删除。若新空间未开通 ParseX，提交仍会返回 401/403，图片、扫描件和复杂文档应保持明确 failed 并保留原件，不得静默入库不完整内容。首次启用前仍按[快速开始](https://help.aliyun.com/zh/model-studio/parse/quickstart)由账号负责人核实入口、权限、赠额与计费。控制台本地上传和 REST API 的 file_url 是不同入口。
 - Files API 是百炼临时私有文件服务（非公开永久链接），不用于公开分发；代码用后删除并补偿重试。若改用预签名私有 OSS，必须先由负责人核准费用与权限，按上文校验规则人工提供映射，不自动创建桶或签发 URL。
-- 本版解析路由：普通文本 PDF/简单 DOCX/PPTX/文本与标准 Markdown 表格走本地；PDF 中约 8% 以上且非装饰的图片、扫描/图形、栅格表格、乱码或极少有效文本（<8 个非空白字符）转 ParseX；小角标 Logo、单纯横线路径和单独空白页不触发远程；复杂 DOCX 表格/图片/合并单元格仍转 ParseX。双栏风险只标记 `multi_column_risk`，不保证顺序修复。所有未获安全通道的复杂件明确失败，不标成已支持。
+- 本版解析路由：普通文本 PDF/简单 DOCX/PPTX/文本与标准 Markdown 表格走本地；PDF 中约 8% 以上且非装饰的图片、扫描/图形、栅格表格、乱码或极少有效文本（<8 个非空白字符）转 ParseX；小角标 Logo、单纯横线路径和单独空白页不触发远程；复杂 DOCX 表格/图片/合并单元格仍转 ParseX。双栏风险只标记 `multi_column_risk`，不保证顺序修复。明确空白/纯色图片在本地直接失败并保留原件，不会上传 ParseX，也不依赖特定虚构文本做硬编码过滤；稀疏文字、手写笔记、浅色扫描件与普通截图仍按正常图片路由远程。所有未获安全通道的复杂件明确失败，不标成已支持。
 
 ## 更新顺序
 
@@ -38,7 +38,7 @@ bash deploy/ops.sh backup
 # 把刚生成的备份目录记录到变更单
 backup=$(ls -td "$base"/backups/*/ | head -1)
 (cd "$backup" && sha256sum -c SHA256SUMS)
-cp -p "$base/.env" "$backup/server.env"
+cp -p "$base/.env" "$backup/server.env" # 仅审计留档，应用回滚不得用它覆盖生产 .env
 cp -a /etc/nginx/sites-available/growagent "$backup/site"
 printf '%s\n' "$old" > "$backup/previous"
 ```
@@ -55,9 +55,11 @@ mkdir -m 700 "$base/releases/$sha"
 cd "$base/releases/$sha"
 tar --no-same-owner -xf "$bundle"
 test "$(cat VERSION)" = "$sha"
-sha256sum -c SHA256SUMS
+bash deploy/ops.sh verify
 docker load -i images.tar
 ```
+
+`ops.sh verify` 会拒绝 CRLF 的 `VERSION`/`SHA256SUMS`/`ops.sh` 并执行 `sha256sum -c SHA256SUMS`；校验失败时不得继续安装或跳过校验。
 
 3. 只合并 deploy/env.example 新字段到 /srv/growagent/.env，用本地安全编辑器，root 0600，单项单行，勿 export 同名变量。不要用模板覆盖生产 env。测试前在服务器确认 DNS、443、集群白名单，禁止用 curl -k，禁止把密钥写进命令行。
 
@@ -87,7 +89,7 @@ bash deploy/ops.sh compose logs --tail 40 worker
 bash deploy/ops.sh compose exec -T worker python -m por.rag.worker status
 ```
 
-install 校验包、保留已存在的站点文件、载入镜像、检查数据库。在 true 时先停止旧 Worker，执行一次性容器的 worker init，幂等创建/升级 por_app.knowledge_documents.indexed_version、por_app.rag_jobs，验证集合版本、索引和加载，再启动新服务。失败先停止发布、恢复旧 env 与服务，勿绕过校验。默认 API_PORT=8000，脚本与已有 Nginx 上游一致时使用。确认原 HTTPS 域名、证书、Basic Auth、令牌注入、SSE 禁缓冲与联网开关未变。无需 Azure、Redis、额外宿主端口或服务器端构建。
+install 校验包、保留已存在的站点文件、载入镜像、检查数据库。在 true 时先停止旧 Worker，执行一次性容器的 worker init，幂等创建/升级 por_app.knowledge_documents.indexed_version、por_app.rag_jobs，验证集合版本、索引和加载，再启动新服务。`compose up --wait` 会等待 API/DB 健康以及 Worker 本地心跳健康检查（`python -m por.rag.worker health`，不访问 HTTP 端口或付费服务）；空闲与长时间解析都不应被判失败，若等待超时先看 worker 日志与心跳文件。失败先停止发布；应用版本回滚按下方“降级和回滚”保留当前有效凭据，勿用旧 env 覆盖，勿绕过校验。默认 API_PORT=8000，脚本与已有 Nginx 上游一致时使用。确认原 HTTPS 域名、证书、Basic Auth、令牌注入、SSE 禁缓冲与联网开关未变。无需 Azure、Redis、额外宿主端口或服务器端构建。
 
 4. 站点内先上传合成 Markdown，写入唯一编号及两个章节。观察 pending → processing → ready。重复上传返回相同 ID。分别验证无附件全库搜索、指定附件问答、关闭个人检索后普通 SSE、联网搜索、引用原文/章节/字符区间和 PDF 第二页。核对工具事件与引用 ID。删除后立即无法回查，等待清理完成再在云控制台按 owner 和 document_id 确认记录为零。只有不同可信身份才能验证多用户隔离，勿把共享站点密码当作多用户认证。若 ParseX 获批，再用合成表格与扫描图片验证，缺权限须显示 failed 并可重试。
 
@@ -112,9 +114,10 @@ API 512 MiB、PG 256 MiB、Worker 320 MiB/0.8 CPU，内存与 swap 合计上限�
 
 ## 降级和回滚
 
-- 在当前版本执行 `bash deploy/ops.sh compose --profile rag stop worker`，把 env 中 POR_ENABLE_RAG 改为 false，执行 `bash deploy/ops.sh compose up -d --no-deps --force-recreate api`。确认 personal=false、web 保持原值、原件和普通对话正常。重启不会刷新 env。重新启用前先检查积压任务。
-- 应用回滚时先停新 Worker，恢复备份中的 server.env 到 /srv/growagent/.env 并保持 0600，进入 previous 指向的旧目录，核验 SHA256SUMS 后运行旧版 bash deploy/ops.sh install。新增表和列保留，禁止删除 PG 卷、旧集合或 workspace。核对 current、前端、Nginx、对话及原件。旧版关闭 RAG 时不会清理云向量，回滚期的删除需另行核对。
-- 只有数据库损坏或确需时间点回退时另行授权恢复。冻结写入，先保留故障现场，再按 README.md 隔离恢复步骤将同一份 db.dump 与 workspace.tgz 恢复到新卷和新目录，核对哈希、行数、原件与属主，确认后切换。恢复旧快照可能复活已删除的数据或任务，首次启动保持 RAG 关闭，先做数据对账，禁止自动恢复外发。
+- **快速降级（保留版本与数据）**：在当前版本执行 `bash deploy/ops.sh compose --profile rag stop worker`，把 env 中 `POR_ENABLE_RAG` 改为 `false`，执行 `bash deploy/ops.sh compose up -d --no-deps --force-recreate api`。确认 `personal=false`、`web` 保持原值、原件和普通对话正常。重启不会刷新 env；重新启用前先检查积压任务与 Worker 健康状态。
+- **应用版本回滚（不改凭据）**：回滚应用只回退代码镜像与前端，不恢复旧环境文件。先停新 Worker，保留当前 `/srv/growagent/.env`（含当前有效的 `DASHSCOPE_API_KEY`、`POR_RAG_MILVUS_*`、`POR_RAG_WORKSPACE_ID` 及现有口令），进入 `previous` 指向的旧目录，核验 `SHA256SUMS` 后运行旧版 `bash deploy/ops.sh install`。新增表和列保留，禁止删除 PG 卷、旧集合或 workspace。旧代码可能不认识新增环境字段，Compose 会忽略未使用字段；若确实需要调整非密钥字段，只做单项合并，禁止整份覆盖 `.env`。核对 `current`、前端、Nginx、对话及原件。旧版关闭 RAG 时不会清理云向量，回滚期的删除需另行核对。备份中的 `server.env` 仅用于审计比对，不得拷回生产 `.env`，否则可能用已失效的旧 Key 覆盖当前有效 Key。
+- **凭据轮换/凭据回滚与应用回滚分开**：`DASHSCOPE_API_KEY` 失效或轮换时，只用安全编辑器修改 `/srv/growagent/.env` 中该项（root 0600），再执行 `bash deploy/ops.sh compose config -q` 与 `bash deploy/ops.sh install` 重建 API/Worker；不要把凭据处理混入应用版本回滚，也不要从旧备份恢复 Key。失效 Key 写过的旧备份（含 `server.env`）标记作废，不用于恢复。
+- **数据库与工作区恢复**：只有数据库损坏或确需时间点回退时另行授权恢复。冻结写入，先保留故障现场，再按 README.md 隔离恢复步骤将同一份 `db.dump` 与 `workspace.tgz` 恢复到新卷和新目录，核对哈希、行数、原件与属主，确认后切换。恢复旧快照可能复活已删除的数据或任务，首次启动保持 RAG 关闭，先做数据对账，禁止自动恢复外发。凭据始终沿用当前有效的服务器 `/srv/growagent/.env`，不随旧快照回退。
 
 ## 开发复核
 

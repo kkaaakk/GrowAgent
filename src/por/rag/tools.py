@@ -96,6 +96,7 @@ async def search_knowledge(
     try:
         async with tool_call(context, search=True):
             run.rag_searches += 1
+            run.knowledge_calls += 1
             outcome = await asyncio.to_thread(
                 search_documents,
                 run.settings,
@@ -180,6 +181,7 @@ async def read_document(
 
     try:
         async with tool_call(context, search=False):
+            run.knowledge_calls += 1
             result = await asyncio.to_thread(
                 read_personal,
                 run.settings,

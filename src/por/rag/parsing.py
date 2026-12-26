@@ -9,6 +9,7 @@ location (page/region, heading path or line range).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from pathlib import Path
@@ -17,6 +18,15 @@ from typing import Any
 from por.config import Settings
 
 log = logging.getLogger(__name__)
+
+
+def sha256_file(path: Path) -> str:
+    """Hash a file in fixed-size chunks instead of loading it into memory."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 DOCLING_TYPES = {"pdf", "docx", "pptx", "md", "png", "jpg", "jpeg"}
 TEXT_TYPES = {"txt", "json"}

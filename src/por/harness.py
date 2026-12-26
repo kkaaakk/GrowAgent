@@ -71,6 +71,11 @@ class RunMemory:
     wiki_explicit_save: bool = False
     wiki_no_save: bool = False
     rag_searches: int = 0
+    knowledge_calls: int = 0
+    retrieval_required: bool = False
+    retrieval_forced: bool = False
+    forced_calls: int = 0
+    citation_report: dict | None = None
     user_message: str = ""
     retrieval_personal: bool = True
     retrieval_web: bool = True

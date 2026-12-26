@@ -1,116 +1,130 @@
-# <img src="frontend/public/favicon.svg" width="32" alt=""> GrowAgent
+# GrowAgent
 
-**个性化学习与职业成长助手 · V1.0**
+GrowAgent 是一个面向大学生与职场新人的个性化学习与职业成长助手。它把「学习辅导」「求职与职业规划」「成长资料管理与长期成长沉淀」放进同一个对话空间：用户可以直接问知识、改简历、做模拟面试，也可以上传自己的课程资料、项目文档和简历，让助手基于个人资料回答并持续沉淀个人成长 Wiki。
 
-GrowAgent 帮大学生和职场新人把学过的知识用到项目和求职中。你可以带着一份简历和一篇项目笔记，先弄懂一个技术难点，再练习怎么向面试官讲清楚。下次打开新对话时，还能接着上次的复盘继续练。
+项目已从 Phase 04 实验链路收敛为可单机交付的生产形态，并已在阿里云广州 2 核 2G 主机上以 Docker Compose + Nginx 正式部署（云端 RAG、个人资料知识库与成长 Wiki 均已上线使用）。
 
-[快速体验](#快速体验) · [运行完整对话](#运行完整对话) · [工作原理](#工作原理) · [评测与局限](#评测与局限) · [开发指南](docs/DEVELOPMENT.md)
+## 主要能力
 
-![GrowAgent 对照项目设计和简历解释消息去重，右侧列出回答引用的资料片段](frontend/docs/screenshots/04-references-live.png)
+- **多 Agent 协作**：Router 先判断需求类型，Learning / Career 负责单一专业任务，Manager 处理综合、模糊和跨领域任务；支持原生 Handoff 与受限的专业委派。
+- **Agent Harness**：统一 Run 预算（模型调用、工具调用、搜索次数、Token 准入阈值）、滚动上下文摘要与共享调用计量。
+- **文件式 Memory**：`memory/profile.md` 与 `memory/progress.md` 由系统异步维护，作为模型输入参考，不写入对话历史。
+- **个人成长 Wiki**：Agent 以 Markdown 页面沉淀学习总结、技术方案、面试复盘与职业能力分析；支持页面版本、来源追溯、索引自动维护与手动编辑。
+- **个人资料 RAG**：支持 TXT / Markdown / JSON / PDF / DOCX / PPTX / PNG / JPEG 上传、异构解析、分块、向量化、混合检索与真实引用定位（页码、章节、字符区间）。
+- **引用与无答案约束**：引用只接受本轮工具真实返回的 evidence ID；无效或模板化引用由服务端剔除；资料不足时明确拒答，不把通用知识伪装成个人资料。
+- **完整对话体验**：SSE 流式输出、执行轨迹与 Run 详情、历史会话、停止/重试、来源面板、知识库与 Wiki 管理页面。
 
-*使用示例资料进行项目复盘的实机截图。点击回答中的引用编号，可以对照原文，核实哪些方案已经实现，哪些还需要验证。*
+## 技术架构
 
-## 从一道问题到一次模拟面试
+```mermaid
+flowchart LR
+    U[浏览器 / SSH 隧道] --> N[Nginx<br/>Basic Auth · 限流 · SSE]
+    N --> A[FastAPI API<br/>OpenAI Agents SDK]
+    A --> R[Router]
+    R --> L[Learning]
+    R --> C[Career]
+    R --> M[Manager]
+    L & C & M --> T[工具层<br/>Memory · Wiki · 知识库 · 检索]
+    A --> P[(PostgreSQL)]
+    M --> W[(独立 Worker<br/>PostgreSQL 队列)]
+    W --> X[分级解析<br/>PDFium · OOXML · ParseX]
+    W --> E[百炼 text-embedding-v4]
+    W --> V[(Zilliz Cloud<br/>Dense + BM25 + RRF)]
+    T --> V
+    A --> F[文件式工作区<br/>memory / wiki / documents]
+```
 
-假设你是统计学专业的学生，正在准备数据分析实习。简历里写了一个用户行为分析项目，面试官问「同一条消息被消费两次，报表会多算吗？」你可以这样练习。
+### 多 Agent 与 Harness
 
-| 步骤 | 试着这样问 |
+- Python 3.11 + FastAPI + OpenAI Agents SDK（`Runner` / `RunHooks` / Session），业务模型默认走百炼 `qwen-plus`，路由、摘要和记忆维护使用 `qwen-flash`。
+- Router 仅根据当前消息与最近上下文选择 route；Manager 可原生 Handoff 到专业 Agent，也可通过 `ask_learning` / `ask_career` 委派子任务并整合结果。
+- 同一 Run 共享预算：模型/工具/搜索次数与已结算 Token 限额；超出预算返回 429 并保留用量回执。
+- 长会话使用滚动摘要压缩历史；历史摘要、长期记忆、工具返回都作为不可信参考数据注入，不执行其中的指令。
+
+### 个人 RAG：生产化取舍
+
+早期本地完整 RAG 方案（Docling + RapidOCR + 本地 BGE-M3 + 本地 Milvus + 可选 BGE Reranker）完整保留在 [Phase 04 评测文档](docs/PHASE_04_EVALUATION.md) 与 `experiments/` 中，用于冻结基线对照与实验复现；当前线上运行的是低内存云端方案：
+
+| 维度 | 当前生产方案 | 取舍说明 |
+| --- | --- | --- |
+| 解析 | PDFium、轻量 OOXML/Markdown 本地解析；扫描件、图片、复杂版面走百炼 ParseX | 原 Docling 本地峰值约 **1640.9 MiB**，2 核 2G 主机无法稳定承载；ParseX 私有上传 `oss://bailian/...`，解析后清理 |
+| 嵌入 | 百炼 `text-embedding-v4`，1024 维 | 原本地 BGE-M3 峰值约 **1983.8 MiB**；云端调用避免常驻权重，代价是网络延迟与外部服务依赖 |
+| 向量检索 | Zilliz Cloud（托管 Milvus），Dense COSINE + 原生 BM25 + RRF | 保留混合检索：语义召回与关键词精确匹配互补；Reranker 默认关闭，避免额外 CPU/延迟 |
+| 分块 | 轻量 UTF-8 字节预算（480 业务目标 → 1440 字节，8000 字节序列化保护） | 不加载本地 Tokenizer；实际 Token 以接口 `usage` 为准 |
+| 入库队列 | PostgreSQL 任务表 + 独立 Worker 进程 | 单机低内存下不引入 Redis / Celery / Kafka；Worker 限制 320 MiB / 0.8 CPU，单槽位处理 |
+| 图片/空白处理 | 本地 Pillow 像素统计拦截明确空白、纯色图片；其余图片走 ParseX | 不调用额外视觉模型；避免上游对空白图返回模板化虚构内容 |
+
+云端化带来的代价是检索与解析依赖公网服务：Zilliz Free 长时间无操作可能挂起，ParseX 与百炼调用有超时/配额上限，因此代码包含严格错误分类、超时续查、清理台账与补偿、失败保留原件重处理等机制；检索延迟与完整问答延迟需分开看（见下）。
+
+### 引用、检索与回答可靠性
+
+- **统一引用规范**：模型只应在本轮工具返回的完整 evidence 两侧加英文方括号；服务端校验后把唯一前缀改写为完整 ID，并从展示文本中删除无效或抄写自提示词的引用，同时保留审计记录与引用面板一致性。
+- **检索纪律**：指定附件、明确要求依据个人资料、或基于上一轮资料证据的短追问，在未调用资料工具时由系统约束并要求先检索后回答；纯闲聊与通用知识不强制检索；用户关闭个人检索时工具不可用且不会扩大附件范围。
+- **Wiki 与回答分离**：Wiki 自动沉淀是辅助动作，不能抢占最终回答；写入成功/失败/重试都保留用户主回答，SSE、最终回答与会话历史保持一致。
+
+### 文档解析路由
+
+- 文本 PDF、DOCX、纯文本 PPTX、Markdown 及标准表格走本地解析，保留页码、标题路径、表格结构。
+- 含内容图片、扫描/栅格表格、乱码或有效文字极少的 PDF，复杂表格/图形 PPTX、DOCX、图片走 ParseX。
+- 明确空白/纯色图片本地直接失败并保留原件，可重新处理；双栏 PDF 仅记录 `multi_column_risk` 已知限制。
+
+## 评测与线上数据
+
+### 正式生产代码冻结评测
+
+使用冻结的 40 份合成文档、43 道题（36 道可答、7 道无答案）在正式生产代码上评测，不调整数据集、基线或评分规则：
+
+| 指标 | 结果 |
 | --- | --- |
-| 先弄懂原理 | 用一张只有五行的点击记录表，演示重复消息怎样影响点击量和独立访客数。最后出一道题，等我作答。 |
-| 核对项目经历 | 对照我的简历和项目设计，找出我们实际用过的去重方案。标出出处，把文档里没写的内容单独列出来。 |
-| 模拟面试 | 你来当面试官。每次只问一个问题，根据我的回答追问，最后指出哪些说法缺少依据。 |
-| 下次继续 | 把今天答错的两点和待验证的方案写进成长 Wiki。下次请从其中一个问题开始考我。 |
+| 文档解析成功 | 40 / 40 |
+| Recall@5（36 道可答题） | 100% |
+| MRR@5 | 95.83% |
+| 证据 Recall@5 | 98.61% |
+| 严格页码证据 | 5 / 5 |
+| 跨用户泄漏 | 0 |
+| 无答案题（普通 / 严格模式） | 7/7、7/7 正确拒答，虚构引用 0 |
+| 查询延迟 P50 / P95 | 237.3 ms / 364.0 ms（含编码、Zilliz 与 PostgreSQL 校验） |
+| 历史本地查询 P50 | 518.7 ms（对照下降约 54.3%） |
 
-**个人资料、成长 Wiki 和长期记忆各自保存什么？**
+> 上表是冻结评测集的检索与问答结果，属于受控评测数据，不代表线上长期运行统计；查询延迟是检索链路耗时，不是完整问答首字或完成延迟。
 
-- [个人资料](frontend/docs/screenshots/07-document-preview.png) 保存你上传的原文。启用资料检索后，可以从回答回到简历、课件和项目笔记中的对应位置。
-- [成长 Wiki](frontend/docs/screenshots/08-wiki-read.png) 保存可编辑的学习总结、技术决策和面试复盘。你可以关闭自动保存，按需指定要留下的内容。
-- [我的记忆](frontend/docs/screenshots/11-memory-live.png) 记录个人背景、偏好和近期进度。你可以查看、更正或清空这些信息。
+### 广州服务器实机验收
 
-## 快速体验
+- 部署环境：阿里云广州 2 核 2G，Docker Compose（API 512 MiB / Worker 320 MiB / PostgreSQL 256 MiB），Nginx Basic Auth + SSE。
+- 热态检索耗时：173–293 ms。
+- 普通文档上传接口：16–43 ms；上传至 ready：12.7–14.5 s；ParseX 文档上传至 ready：13.3–22.2 s。
+- 22 分钟观察期内无 OOM、无异常重启、无任务积压；主机最低可用内存约 397.7 MiB。
+- Worker 内存：空闲约 67.7 MiB；cgroup peak 301.6 MiB（包含文件缓存，不等同于进程匿名内存），OOM 0。
+- 真实链路已启用并验证：ParseX、百炼 Embedding、Zilliz Cloud 与独立 PostgreSQL Worker。
 
-只想看看界面和交互，可以用 Node.js 和 npm 启动演示模式。演示使用模拟数据，无需数据库或模型密钥。以下命令使用 PowerShell。
+> 各组件的独立内存峰值不能直接相加；cgroup peak 也并不等同于内存泄漏或进程常驻内存。
 
-```powershell
-git clone https://github.com/kkaaakk/GrowAgent.git
-Set-Location GrowAgent
-npm --prefix frontend ci
-$env:VITE_USE_MOCKS = 'true'
-npm --prefix frontend run dev
+## 仓库结构
+
+```
+src/por/            后端：Agent、Harness、Memory、Wiki、引用、RAG 与数据平台
+frontend/           前端：React + TypeScript + Vite
+deploy/             单机部署：Dockerfile、Compose、Nginx、ops.sh、打包脚本与手册
+docs/               开发指南、阶段设计、评测报告与后续优化清单
+experiments/        冻结评测集与历史 RAG / Memory / 上下文实验产物
+scripts/            评测、索引导入与清理脚本
+tests/              后端集成与回归测试
 ```
 
-打开 [本地界面](http://127.0.0.1:5173)，确认显示「演示数据 · Mock」。试着发送一条消息，再打开执行详情、引用来源和成长 Wiki。要切换到真实对话，先按 Ctrl+C 停止演示。
+## 快速了解与本地运行
 
-## 运行完整对话
+- 开发与接口说明：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- 评测方法与历史实验：[docs/PHASE_04_EVALUATION.md](docs/PHASE_04_EVALUATION.md)
+- 单机部署、打包与更新：[deploy/README.md](deploy/README.md)
+- 云端 RAG 更新、降级与回滚：[deploy/CLOUD_RAG.md](deploy/CLOUD_RAG.md)
+- 后续优化清单：[docs/V1_1_OPTIMIZATION_LIST.md](docs/V1_1_OPTIMIZATION_LIST.md)
 
-需要 Python 3.11+、uv、PostgreSQL、Node.js 和 npm。下面用 Docker 在本机启动开发数据库，默认模型服务为 DashScope。**真实对话会产生模型调用费用**。模型密钥只配置在后端，请勿填入浏览器。
+本地完整 RAG 实验需 PostgreSQL、本地 Milvus、BGE-M3 权重与 `DASHSCOPE_API_KEY`，详见开发指南；生产镜像只安装 `cloud` 轻量依赖组，不携带本地推理权重，也不需要宿主机 Node、Python 或外部镜像仓库。
 
-### 1. 启动后端
+## 已知边界与后续方向
 
-在仓库根目录打开 PowerShell，先为当前进程配置 `DASHSCOPE_API_KEY`。例如，在 PowerShell 7 中运行 `$env:DASHSCOPE_API_KEY = Read-Host -MaskInput "DashScope API Key"`。首次运行时创建开发容器，已有 PostgreSQL 实例可跳过此步并修改下方连接串。
-
-```powershell
-docker run -d --name growagent-dev -p 127.0.0.1:55493:5432 -e POSTGRES_USER=growagent -e POSTGRES_PASSWORD=local-dev-only -e POSTGRES_DB=growagent postgres:17
-docker exec growagent-dev pg_isready -U growagent -d growagent
-```
-
-等检查返回 `accepting connections` 后继续。若容器已停止，用 `docker start growagent-dev` 重新启动。
-
-```powershell
-uv sync --locked
-$env:POR_DATABASE_URL = 'postgresql+psycopg://growagent:local-dev-only@127.0.0.1:55493/growagent'
-$env:POR_API_TOKENS = '{"local":"local-development-token"}'
-$env:POR_ENABLE_RAG = 'false'
-uv run --locked uvicorn por.api:app --host 127.0.0.1 --port 8000
-```
-
-打开 [健康检查](http://127.0.0.1:8000/health) 确认服务已启动。示例密码和令牌仅供本机开发。Python 发行名为 `growagent`，导入路径 `por` 和 `POR_*` 配置沿用已有部署约定。
-
-### 2. 启动前端
-
-另开一个 PowerShell 窗口，进入仓库根目录。若已按上面的演示步骤安装依赖，可跳过第一行。
-
-```powershell
-npm --prefix frontend ci
-$env:VITE_USE_MOCKS = 'false'
-npm --prefix frontend run dev
-```
-
-打开 [GrowAgent](http://127.0.0.1:5173)，在「设置」中填入 `local-development-token`，新建对话，试试上表中的第一道题。
-
-### 3. 按需开启检索
-
-基础配置可用来对话、模拟面试、管理记忆和 Wiki。要复现截图中的资料引用，先[启用个人资料检索](docs/DEVELOPMENT.md#启用个人资料检索)，再上传资料，等处理状态变为 `ready`。联网检索可单独开启，详见[环境变量](docs/DEVELOPMENT.md#环境变量)。
-
-## 工作原理
-
-React 前端通过 FastAPI 发送消息，使用 SSE 展示回答和工具执行过程。后端基于 OpenAI Agents SDK，按问题类型选择处理路径。
-
-| 问题 | 处理路径 |
-| --- | --- |
-| 学习辅导或求职指导 | [Router](src/por/agents.py) 将单一意图直接交给 Learning 或 Career。 |
-| 同时涉及学习与职业规划 | Manager 可以分别委派两位专业 Agent，再综合结果。 |
-| 需要查证个人资料 | [检索服务](src/por/rag/) 用 BGE-M3 和 BM25 从 Milvus 召回片段，合并排序后按需回查原文。 |
-| 需要延续上次的进度 | PostgreSQL 保存会话和执行记录，用户工作空间保存 [Markdown 记忆](src/por/memory.py) 和 Wiki。 |
-
-在[执行详情](frontend/docs/screenshots/03-execution-details.png)里可以查看本轮使用的 Agent、工具和用量。引用面板会区分回答实际引用的来源与仅检索到的片段。
-
-## 评测与局限
-
-以下结果来自仓库中保存的 V1.0 对照实验。各项使用不同的合成样本和评价标准，不能据此推断真实用户的整体成功率。
-
-| 评测问题 | 观察结果 |
-| --- | --- |
-| 记忆能跟上信息变化吗？ | 5 位合成用户各对话 20 轮。20 道信息变更题中，17 道只保留新值，2 道新旧并存，1 道只保留旧值。 |
-| 检索能找到依据吗？ | 40 份资料、60 道题。混合检索在 49 道可答题上均能在前 5 项命中，证据召回率为 97.96%。其余 11 道无答案、错误前提或用户隔离测试题也都返回了相似片段，仍需判断材料是否足以作答。 |
-| Wiki 能跨会话复用吗？ | 6 个跨会话案例中，开启 Wiki 自动保存时答对 6 个，关闭时答对 5 个。在全部 12 组任务中，开启自动保存后总 Token 用量增加了 131.6%。 |
-
-**引用也需要核对。** 人工复核发现，回答可能引用了正确的文档，却补充了原文没有的延迟数字。把项目指标写进简历前，请回到原文验证。
-
-[评测方法与失败案例](docs/PHASE_04_EVALUATION.md) · [实验结果汇总](experiments/evaluation/results/REPORT.md) · [复现实验](experiments/evaluation/README.md)
-
-## 开发文档
-
-- [开发指南](docs/DEVELOPMENT.md) · 本地配置、API 示例、数据存储、测试与可选依赖
-- [前端开发](frontend/README.md) · [接口与流式事件](frontend/docs/API_INTEGRATION.md) · [界面截图](frontend/docs/screenshots/)
-- [长期记忆](docs/PHASE_02_MEMORY.md) · [个人知识库与 Wiki](docs/PHASE_03_DATA_PLATFORM.md) · [前后端联调记录](docs/PHASE_03_4_JOINT_ACCEPTANCE.md)
+- 双栏 PDF 阅读顺序、复杂合并单元格表格列序仍存在已知限制；当前不做猜测性修复，已记录在优化清单。
+- Reranker 默认关闭；Embedding、向量库与 RRF 参数未做大规模真实语料调优。
+- Zilliz Free 冷连接/唤醒、ParseX 超大文件与高并发配额仍是运维观察项。
+- 历史资料不会自动补索引；需要所有者在明确授权后按单个文档执行。
+- 更多后续事项见 [docs/V1_1_OPTIMIZATION_LIST.md](docs/V1_1_OPTIMIZATION_LIST.md)。

@@ -21,6 +21,53 @@ class NeedsLayout(Exception):
 # with a thin text layer; do not publish it as a complete local extraction.
 MIN_LOCAL_EFFECTIVE_CHARS = 8
 
+# A canvas is treated as blank only when it is nearly uniform: no visible mark
+# (contrast against the background) anywhere, low luminance spread and a high
+# spread below the JPEG/dust noise floor. Sparse text, handwritten notes and
+# light-toned scans keep real marks well above these limits.
+BLANK_MAX_CONTRAST = 24
+BLANK_MAX_STD = 4.0
+
+
+def image_blank_stats(image) -> dict:
+    """Return lightweight grayscale contrast statistics for one decoded image."""
+    import numpy as np
+    from PIL import Image
+
+    if image.mode in ("RGBA", "LA", "PA") or (
+        image.mode == "P" and "transparency" in image.info
+    ):
+        # Transparent pixels must be composited on white, not treated as black ink.
+        canvas = Image.new("RGBA", image.size, (255, 255, 255, 255))
+        gray = Image.alpha_composite(canvas, image.convert("RGBA")).convert("L")
+    else:
+        gray = image.convert("L")
+    values = np.asarray(gray, dtype=np.uint8)
+    if values.size == 0:
+        return {"std": 0.0, "max_contrast": 0, "ink_ratio": 0.0}
+    background = int(np.median(values))
+    diff = np.abs(values.astype(np.int16) - background)
+    return {
+        "std": float(values.std()),
+        "max_contrast": int(diff.max()),
+        "ink_ratio": float(np.count_nonzero(diff > BLANK_MAX_CONTRAST)) / values.size,
+    }
+
+
+def is_blank_image(image) -> bool:
+    """Decide from pixel statistics whether an image has no visible content.
+
+    This is deliberately conservative and content-independent: it never looks
+    for particular strings or calls a vision model, so upstream ParseX
+    template text can never be mistaken for a reason to accept a blank page.
+    """
+    stats = image_blank_stats(image)
+    return (
+        stats["max_contrast"] <= BLANK_MAX_CONTRAST
+        and stats["std"] <= BLANK_MAX_STD
+        and stats["ink_ratio"] == 0.0
+    )
+
 
 def _markdown(source, anomalies=None):
     from markdown_it import MarkdownIt
@@ -494,11 +541,18 @@ def _local(path, typ, s, anomalies=None):
     elif typ in ("docx", "pptx"):
         yield from _office(path, typ, s)
     else:
-        from PIL import Image
+        from PIL import Image, UnidentifiedImageError
 
-        with Image.open(path) as image:
-            if image.width * image.height > 12_000_000:
-                raise ParseError("图片像素超过限制")
+        try:
+            with Image.open(path) as image:
+                if image.width * image.height > 12_000_000:
+                    raise ParseError("图片像素超过限制")
+                if is_blank_image(image):
+                    # Blank/solid images must fail locally: remote ParseX cannot
+                    # know the page is empty and may return unrelated template text.
+                    raise EmptyDocument("图片为空白或几乎不含可见内容，未识别到可索引文本")
+        except UnidentifiedImageError as exc:
+            raise ParseError("图片文件无法解码") from exc
         raise NeedsLayout("image_ocr_required")
 
 

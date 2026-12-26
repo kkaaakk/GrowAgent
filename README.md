@@ -51,7 +51,7 @@ flowchart LR
 | 嵌入 | 百炼 `text-embedding-v4`，1024 维 | 原本地 BGE-M3 峰值约 **1983.8 MiB**；云端调用避免常驻权重，代价是网络延迟与外部服务依赖 |
 | 向量检索 | Zilliz Cloud（托管 Milvus），Dense COSINE + 原生 BM25 + RRF | 保留混合检索：语义召回与关键词精确匹配互补；Reranker 默认关闭，避免额外 CPU/延迟 |
 | 分块 | 轻量 UTF-8 字节预算（480 业务目标 → 1440 字节，8000 字节序列化保护） | 不加载本地 Tokenizer；实际 Token 以接口 `usage` 为准 |
-| 入库队列 | PostgreSQL 任务表 + 独立 Worker 进程 | 单机低内存下不引入 Redis / Celery / Kafka；Worker 限制 320 MiB / 0.8 CPU，单槽位处理 |
+| 入库队列 | PostgreSQL 任务表 + 独立 Worker 进程 | 单机低内存下不引入 Redis / Celery / Kafka；Worker 限制 448 MiB / 0.8 CPU，单槽位处理 |
 | 图片/空白处理 | 本地 Pillow 像素统计拦截明确空白、纯色图片；其余图片走 ParseX | 不调用额外视觉模型；避免上游对空白图返回模板化虚构内容 |
 
 云端化带来的代价是检索与解析依赖公网服务：Zilliz Free 长时间无操作可能挂起，ParseX 与百炼调用有超时/配额上限，因此代码包含严格错误分类、超时续查、清理台账与补偿、失败保留原件重处理等机制；检索延迟与完整问答延迟需分开看（见下）。
@@ -90,12 +90,9 @@ flowchart LR
 
 ### 广州服务器实机验收
 
-- 部署环境：阿里云广州 2 核 2G，Docker Compose（API 512 MiB / Worker 320 MiB / PostgreSQL 256 MiB），Nginx Basic Auth + SSE。
-- 热态检索耗时：173–293 ms。
-- 普通文档上传接口：16–43 ms；上传至 ready：12.7–14.5 s；ParseX 文档上传至 ready：13.3–22.2 s。
-- 22 分钟观察期内无 OOM、无异常重启、无任务积压；主机最低可用内存约 397.7 MiB。
-- Worker 内存：空闲约 67.7 MiB；cgroup peak 301.6 MiB（包含文件缓存，不等同于进程匿名内存），OOM 0。
-- 真实链路已启用并验证：ParseX、百炼 Embedding、Zilliz Cloud 与独立 PostgreSQL Worker。
+- 部署环境：阿里云广州 2 核 2G，Docker Compose（API 512 MiB / Worker 448 MiB / PostgreSQL 256 MiB），Nginx Basic Auth + SSE。
+- 历史基线（8d04a87，当时 Worker 上限 320 MiB）：热态检索耗时 173–293 ms；普通文档上传接口 16–43 ms；上传至 ready 12.7–14.5 s；ParseX 文档上传至 ready 13.3–22.2 s；22 分钟观察期内无 OOM、无异常重启、无任务积压；主机最低可用内存约 397.7 MiB；Worker 空闲约 67.7 MiB，cgroup peak 301.6 MiB（包含文件缓存，不等同于进程匿名内存），OOM 0。
+- 448 MiB 调整后复验：Worker 峰值 263.4 MiB、三容器 OOM 0、重启 0，主机最低可用内存约 609.8 MiB；真实链路已启用并验证 ParseX、百炼 Embedding、Zilliz Cloud 与独立 PostgreSQL Worker。
 
 > 各组件的独立内存峰值不能直接相加；cgroup peak 也并不等同于内存泄漏或进程常驻内存。
 

@@ -222,10 +222,12 @@ python scripts/verify_langfuse_cloud.py --check-env-only
 - `LANGFUSE_TRACING_ENVIRONMENT`：建议 `phase05-1-verify` 或 `development`（Langfuse 环境名要求小写字母数字及 `-`/`_`）。
 - 测试运行另需：`POR_DATABASE_URL`（指向一次性本地/测试 PostgreSQL，脚本不清理业务数据但只写自身 session/run）、`DASHSCOPE_API_KEY`。
 
-补齐后在独立测试环境复现：
+补齐后，在仓库根目录新建 `.env.langfuse-verify`（文件名匹配 `.gitignore` 中的 `.env.*`，不会被 Git 跟踪），写入上面 5 个键值（`DASHSCOPE_API_KEY` 若已在当前 shell 环境中也可不写进文件），然后在 Git Bash 中手动加载后运行（应用与 SDK 都不会自动读取 `.env` 文件）：
 
 ```bash
-set -a; . ./local-test-langfuse.env; set +a   # 本地文件已被 .gitignore 忽略；不要提交
+set -a
+source ./.env.langfuse-verify
+set +a
 python scripts/verify_langfuse_cloud.py --output .tmp/phase05_1_cloud_verify.json
 ```
 
@@ -348,7 +350,7 @@ docker rm -f grow-obs-perf-pg
 6. **Token 口径差异（继承现有代码）**：开启 Memory 时，HTTP 即时响应的 `usage.total_tokens` 是首次保存前快照，DB 最终 `usage` 与根 Trace `totalTokens` 包含 Memory auxiliary Token。对账脚本和报告已按 receipts/DB 处理；后续若产品希望 API 返回完整总 Token，应单独评审业务契约，不在可观测性阶段偷改。
 7. **费用字段**：模块不发送 `cost_details`，不采用 Langfuse 默认模型单价做百炼费用结论。Langfuse Cloud 后台若自动匹配同名模型价格，其展示费用未经本项目价格表核验，本阶段不作费用依据。
 8. **既有业务队列不在本阶段改造**：`RunMemory.events` 是既有无界 `asyncio.Queue`，因工具/流式状态产生速率通常受限且客户端消费阻塞由现有机制处理；本阶段未新增自有队列，OTel BatchSpanProcessor 使用 SDK/OTel 有界批处理与后台线程，并设置 `flush_at=64`、`flush_interval=5s`。未在生产网络高延迟/高限流下压测 exporter 队列丢弃行为（不可达本地测试表现为后台丢弃且业务正常）。
-9. **生产与 CI 边界**：未部署生产，未改生产 `.env`，生产 PostgreSQL/Worker/Nginx 下无影响未做实机复验（生产默认 `OBSERVABILITY_ENABLED=false`，且 Worker 不初始化观测）。本地全量测试通过，远端 GitHub Actions CI 将在推送分支创建 Draft PR 后运行，PR 创建后需查看其结果。
+9. **生产与 CI 边界**：未部署生产，未改生产 `.env`，生产 PostgreSQL/Worker/Nginx 下无影响未做实机复验（生产默认 `OBSERVABILITY_ENABLED=false`，且 Worker 不初始化观测）。本地全量测试通过；远端 GitHub Actions `postgres-tests` 已在 PR #19 的代码提交 `bbe67b7` 上通过（run `52052737474`）。
 
 ## 13. Phase 05.2 建议
 
@@ -366,4 +368,4 @@ docker rm -f grow-obs-perf-pg
 - **已实现**：默认关闭配置与 SDK 5.3.0 依赖、手动 Run/Router/Agent/Handoff/Agent-as-Tool/工具/Generation 埋点、TTFT/Run 首响应/时间分层、隐私多层白名单与导出过滤、异步容错与有界关闭、本地 OTLP 回读对账、性能与云端验证脚本、测试与文档。
 - **已通过本地验证**：`116 passed, 4 skipped`；Ruff/lock/compose config 通过；真实 SDK/ASGI/PostgreSQL 集成树与 Token/Receipt 对账；敏感标记零泄露；不可达容错；OFF/ON 32 次对照 P50 +0.752%；Docker 构建与 512 MiB 限额容器冒烟。
 - **已通过真实云端验证**：**无（本阶段 0 项）**。本阶段真实网络验证仅覆盖本地真实 SDK 到本机 HTTP OTLP 接收器的导出协议与“关闭端口”不可达路径，**不等于 Langfuse Cloud 接收验证**。
-- **尚未验证**：Langfuse Cloud 真实接收与后台展示、云端 API 回读对账与云端隐私复核、真实模型 + 真实云端联合场景、生产 2C2G 服务器上的长期内存/性能与生产部署、远端 GitHub Actions CI 最终结果（待 PR 创建后查看）。
+- **尚未验证**：Langfuse Cloud 真实接收与后台展示、云端 API 回读对账与云端隐私复核、真实模型 + 真实云端联合场景、生产 2C2G 服务器上的长期内存/性能与生产部署。远端 GitHub Actions CI 已在代码提交 `bbe67b7` 通过。

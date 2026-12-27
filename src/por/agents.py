@@ -217,6 +217,7 @@ async def classify(client, turn: Turn, message, previous):
     except BudgetExceeded:
         raise
     except Exception as exc:
+        run.route_error = type(exc).__name__
         log.warning("Router fallback run=%s error=%s", run.run_id, type(exc).__name__)
         return "manager"
 
@@ -238,7 +239,9 @@ async def compress(client, turn: Turn, history):
         {"summary": turn.summary, "turns": tail[:end]}, ensure_ascii=False
     )
     try:
-        async with run.budget.call("summary") as usage:
+        async with run.budget.call(
+            "summary", model=run.settings.summary_model
+        ) as usage:
             result = await client.chat.completions.create(
                 model=run.settings.summary_model,
                 max_tokens=800,
@@ -355,7 +358,11 @@ def delegate(child, description):
             run.delegated.add(name)
             # The SDK passes the tool context to the nested Runner. Only page visibility is local.
             nested = copy(context)
-            nested.context = Invocation(run, wiki_write=False)
+            nested.context = Invocation(
+                run,
+                wiki_write=False,
+                delegation_tool_call_id=context.tool_call_id,
+            )
             return await native(nested, arguments)
 
     tool.on_invoke_tool = invoke

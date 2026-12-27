@@ -1,0 +1,68 @@
+{
+  "environment": "Docker Linux container, --cpus=2, --memory=512m, workload same as benchmark.py, client runs in separate container",
+  "image_sizes_bytes": {
+    "current": 613074557,
+    "baseline_18e2788": 600142207
+  },
+  "image_sizes_mib": {
+    "current": 584.67,
+    "baseline_18e2788": 572.34
+  },
+  "containers": {
+    "off": {
+      "count": 12,
+      "errors": 0,
+      "run_p50_ms": 182.29,
+      "run_p95_ms": 190.029,
+      "first_response_p50_ms": 153.107,
+      "first_response_p95_ms": 159.209,
+      "model_calls_set": [
+        3
+      ],
+      "tool_calls_set": [
+        1
+      ],
+      "search_calls_set": [
+        0
+      ],
+      "total_tokens_set": [
+        36
+      ],
+      "unknown_model_usage_set": [
+        0
+      ],
+      "docker_stats_mem": "135.9MiB / 512MiB|26.55%|0.13%",
+      "oom_killed": false,
+      "running": true,
+      "server_stderr_tail": ""
+    },
+    "on": {
+      "count": 12,
+      "errors": 0,
+      "run_p50_ms": 186.58,
+      "run_p95_ms": 258.808,
+      "first_response_p50_ms": 156.818,
+      "first_response_p95_ms": 230.755,
+      "model_calls_set": [
+        3
+      ],
+      "tool_calls_set": [
+        1
+      ],
+      "search_calls_set": [
+        0
+      ],
+      "total_tokens_set": [
+        36
+      ],
+      "unknown_model_usage_set": [
+        0
+      ],
+      "docker_stats_mem": "155.9MiB / 512MiB|30.45%|0.14%",
+      "oom_killed": false,
+      "running": true,
+      "server_stderr_tail": ""
+    }
+  },
+  "otlp_requests_total": 1
+}

@@ -79,6 +79,8 @@ class RunMemory:
     user_message: str = ""
     retrieval_personal: bool = True
     retrieval_web: bool = True
+    route_error: str | None = None
+    telemetry: object | None = field(default=None, repr=False)
     attachments: list[dict] = field(default_factory=list)
     wiki_changes: list[dict] = field(default_factory=list)
     trace: list[dict] = field(default_factory=list)
@@ -186,6 +188,7 @@ class Invocation:
     memory: RunMemory
     wiki_write: bool = True
     inline_refs: set[str] = field(default_factory=set)
+    delegation_tool_call_id: str | None = None
     _shown_ranges: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
 
     def grant(self, refs: list[str]) -> None:
@@ -228,6 +231,21 @@ class Invocation:
 
 
 class HarnessHooks(RunHooks[Invocation]):
+    async def on_agent_start(self, context, agent):
+        telemetry = getattr(context.context.memory, "telemetry", None)
+        if telemetry is not None:
+            telemetry.agent_started(
+                agent.name,
+                getattr(context.context, "delegation_tool_call_id", None),
+            )
+        await super().on_agent_start(context, agent)
+
+    async def on_agent_end(self, context, agent, output):
+        telemetry = getattr(context.context.memory, "telemetry", None)
+        if telemetry is not None:
+            telemetry.agent_finished(agent.name)
+        await super().on_agent_end(context, agent, output)
+
     async def on_handoff(self, context, from_agent, to_agent):
         invocation = context.context
         invocation.memory.handed_off = True
@@ -242,6 +260,9 @@ class HarnessHooks(RunHooks[Invocation]):
             }
         )
         invocation.memory.emit("agent", agent=to_agent.name, previous=from_agent.name)
+        telemetry = getattr(invocation.memory, "telemetry", None)
+        if telemetry is not None:
+            telemetry.handoff(from_agent.name, to_agent.name)
 
     async def on_tool_start(self, context, agent, tool):
         context.context.memory.add_trace(
@@ -260,6 +281,9 @@ class HarnessHooks(RunHooks[Invocation]):
             status="started",
             call_id=context.tool_call_id,
         )
+        telemetry = getattr(context.context.memory, "telemetry", None)
+        if telemetry is not None:
+            telemetry.tool_started(agent.name, tool.name, context.tool_call_id)
 
     async def on_tool_end(self, context, agent, tool, result):
         status = (
@@ -275,6 +299,11 @@ class HarnessHooks(RunHooks[Invocation]):
             status=status,
             call_id=context.tool_call_id,
         )
+        telemetry = getattr(context.context.memory, "telemetry", None)
+        if telemetry is not None:
+            telemetry.tool_finished(
+                context.tool_call_id, failed=status == "failed"
+            )
 
 
 HOOKS = HarnessHooks()

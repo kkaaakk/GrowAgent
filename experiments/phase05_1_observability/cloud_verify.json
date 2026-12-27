@@ -1,0 +1,2107 @@
+{
+ "verification_type": "langfuse_cloud_live",
+ "verified_at_utc": "2026-12-27T05:40:41.436383+00:00",
+ "base_url": "https://us.cloud.langfuse.com",
+ "sdk_base_url": "https://us.cloud.langfuse.com",
+ "environment": "phase05-1-verify",
+ "cloud_health_version": "4.105.0",
+ "flush_duration_ms": 244.548,
+ "readback_polls": 4,
+ "isolation": {
+  "db_server_host": "127.0.0.1",
+  "db_server_port": 55433,
+  "temp_database_created_and_dropped": "grow_verify_e33036bede36",
+  "workspace_temp_dir_name": "verify_ws_ca6e7bae",
+  "non_local_db_rejected": true
+ },
+ "global_checks": {
+  "distinct_trace_per_run": true,
+  "trace_count": 19,
+  "multi_turn_session_api_link": {
+   "query_session_hash": "c7564ea40a1c49bfaa7bfc0f",
+   "expected_trace_ids": [
+    "244d1d6029bea23538f518a7ae329f32",
+    "898d019517d09c87b8abef377e5f2cf0",
+    "e93ac72e8e966fe87f15484a8f52da3e"
+   ],
+   "returned_observation_count": 27,
+   "returned_distinct_trace_count": 5,
+   "all_expected_traces_found": true,
+   "all_session_ids_equal_hash": true,
+   "raw_session_id_absent": true,
+   "passed": true
+  },
+  "auth_check": true,
+  "sdk_base_url": "https://us.cloud.langfuse.com",
+  "expected_us_base_url": "https://us.cloud.langfuse.com",
+  "sdk_base_url_is_us": true
+ },
+ "summary": {
+  "real_model_runs": 8,
+  "real_model_verified": 8,
+  "controlled_mock_runs_total": 11,
+  "controlled_mock_verified": 11,
+  "all_real_model_verified": true,
+  "all_verified": true
+ },
+ "all_verified": true,
+ "scenarios": [
+  {
+   "name": "A_learning",
+   "execution_mode": "real_model",
+   "run_id": "ea40a9b4-9067-427c-8bed-08072f598a43",
+   "trace_id": "244d1d6029bea23538f518a7ae329f32",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": true,
+   "firstResponseMs": 1253,
+   "firstResponseKind": "stream_delta",
+   "answerReadyMs": 2538,
+   "savedMs": 2551,
+   "durationMs": 2979,
+   "client_http_ms": 3012.12,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 43.559,
+   "settled_visible_s": 6.561,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 6,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 3319,
+    "output_tokens": 76,
+    "total_tokens": 3395
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 3319,
+    "output_tokens": 76,
+    "total_tokens": 3395
+   },
+   "root_tokens": {
+    "input_tokens": 3319,
+    "output_tokens": 76,
+    "total_tokens": 3395
+   },
+   "db_tokens": {
+    "input_tokens": 3319,
+    "output_tokens": 76,
+    "total_tokens": 3395
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "llm.learning:ok": 1,
+    "agent.learning:completed": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [
+    {
+     "name": "llm.learning",
+     "ttftMs_meta": 353,
+     "cloud_ttft_s": 0.353,
+     "latency_s": 1.623
+    }
+   ],
+   "node_count_by_type": {
+    "GENERATION": 3,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 6,
+    "cloud_nonnull_ttft_count": 1,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=716)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=709, unknownUsage=False, tokens=211/9/220)",
+    "├─ agent.learning [AGENT] (status=completed, latencyMs=1639)",
+    "│  └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=1622, ttftMs=353, unknownUsage=False, tokens=2162/58/2220)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=402, unknownUsage=False, tokens=946/9/955)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "B_career",
+   "execution_mode": "real_model",
+   "run_id": "dcf9edec-7203-47bd-a2de-2c22c026bd75",
+   "trace_id": "731bc786664ce9e941f3bce77b4d8c41",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "career",
+   "agent": "career",
+   "stream": false,
+   "firstResponseMs": 5521,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 5521,
+   "savedMs": 5533,
+   "durationMs": 6120,
+   "client_http_ms": 6149.491,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 37.381,
+   "settled_visible_s": 6.561,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 6,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 3360,
+    "output_tokens": 228,
+    "total_tokens": 3588
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 3360,
+    "output_tokens": 228,
+    "total_tokens": 3588
+   },
+   "root_tokens": {
+    "input_tokens": 3360,
+    "output_tokens": 228,
+    "total_tokens": 3588
+   },
+   "db_tokens": {
+    "input_tokens": 3360,
+    "output_tokens": 228,
+    "total_tokens": 3588
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.career": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "agent.career:completed": 1,
+    "llm.career:ok": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 3,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 6,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=405)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=402, unknownUsage=False, tokens=170/9/179)",
+    "├─ agent.career [AGENT] (status=completed, latencyMs=5075)",
+    "│  └─ llm.career [GENERATION] (status=ok, model=qwen-plus, latencyMs=5074, unknownUsage=False, tokens=2120/210/2330)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=558, unknownUsage=False, tokens=1070/9/1079)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "C_comprehensive_real",
+   "execution_mode": "real_model",
+   "run_id": "2710731d-5892-4d39-9505-3604e57415f2",
+   "trace_id": "91a40c74fa0269b6087de5709eaafb57",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "manager",
+   "agent": "manager",
+   "stream": false,
+   "firstResponseMs": 17468,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 17468,
+   "savedMs": 17481,
+   "durationMs": 18308,
+   "client_http_ms": 18338.455,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 19.009,
+   "settled_visible_s": 6.561,
+   "model_calls_business": 5,
+   "tool_calls": 2,
+   "cloud_observations": 13,
+   "cloud_generations": 6,
+   "local_model_receipts": 6,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 10177,
+    "output_tokens": 858,
+    "total_tokens": 11035
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 10177,
+    "output_tokens": 858,
+    "total_tokens": 11035
+   },
+   "root_tokens": {
+    "input_tokens": 10177,
+    "output_tokens": 858,
+    "total_tokens": 11035
+   },
+   "db_tokens": {
+    "input_tokens": 10177,
+    "output_tokens": 858,
+    "total_tokens": 11035
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.manager": 2,
+    "llm.career": 1,
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "llm.manager:ok": 2,
+    "llm.career:ok": 1,
+    "llm.learning:ok": 1,
+    "agent.career:completed": 1,
+    "agent.learning:completed": 1,
+    "tool.ask_learning:ok": 1,
+    "tool.ask_career:ok": 1,
+    "agent.manager:completed": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 6,
+    "AGENT": 4,
+    "TOOL": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 13,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 2,
+    "delegation_tool_ids": [
+     "call_8a53591ad54a45ad8102b6",
+     "call_db588c16c5424cb489dc19"
+    ]
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=474)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=472, unknownUsage=False, tokens=205/9/214)",
+    "├─ agent.manager [AGENT] (status=completed, latencyMs=16955)",
+    "│  ├─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=3722, unknownUsage=False, tokens=2519/151/2670)",
+    "│  ├─ tool.ask_career [TOOL] (status=ok, latencyMs=2807)",
+    "│  │  └─ agent.career [AGENT] (status=completed, latencyMs=2806)",
+    "│  │     └─ llm.career [GENERATION] (status=ok, model=qwen-plus, latencyMs=2803, unknownUsage=False, tokens=1805/101/1906)",
+    "│  ├─ tool.ask_learning [TOOL] (status=ok, latencyMs=10095)",
+    "│  │  └─ agent.learning [AGENT] (status=completed, latencyMs=10093)",
+    "│  │     └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=10092, unknownUsage=False, tokens=1790/444/2234)",
+    "│  └─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=3124, unknownUsage=False, tokens=2862/112/2974)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=788, unknownUsage=False, tokens=996/41/1037)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "D_profile_qa",
+   "execution_mode": "real_model",
+   "run_id": "5621deb0-fc2c-463c-9650-7da8af7d0acb",
+   "trace_id": "7864741c194cd38d58a3f226b7e2fcba",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "manager",
+   "agent": "manager",
+   "stream": false,
+   "firstResponseMs": 3777,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 3777,
+   "savedMs": 3791,
+   "durationMs": 4762,
+   "client_http_ms": 4795.964,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 14.184,
+   "settled_visible_s": 6.561,
+   "model_calls_business": 5,
+   "tool_calls": 3,
+   "cloud_observations": 12,
+   "cloud_generations": 6,
+   "local_model_receipts": 6,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 12177,
+    "output_tokens": 161,
+    "total_tokens": 12338
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 12177,
+    "output_tokens": 161,
+    "total_tokens": 12338
+   },
+   "root_tokens": {
+    "input_tokens": 12177,
+    "output_tokens": 161,
+    "total_tokens": 12338
+   },
+   "db_tokens": {
+    "input_tokens": 12177,
+    "output_tokens": 161,
+    "total_tokens": 12338
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.manager": 4,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "llm.manager:ok": 4,
+    "tool.read_file:ok": 1,
+    "tool.list_files:ok": 2,
+    "agent.manager:completed": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 6,
+    "TOOL": 3,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 12,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=490)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=487, unknownUsage=False, tokens=187/9/196)",
+    "├─ agent.manager [AGENT] (status=completed, latencyMs=3238)",
+    "│  ├─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=765, unknownUsage=False, tokens=2590/18/2608)",
+    "│  ├─ tool.list_files [TOOL] (status=ok, latencyMs=2)",
+    "│  ├─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=939, unknownUsage=False, tokens=2696/19/2715)",
+    "│  ├─ tool.list_files [TOOL] (status=ok, latencyMs=2)",
+    "│  ├─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=979, unknownUsage=False, tokens=2774/21/2795)",
+    "│  ├─ tool.read_file [TOOL] (status=ok, latencyMs=2)",
+    "│  └─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=522, unknownUsage=False, tokens=2985/8/2993)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=942, unknownUsage=False, tokens=945/86/1031)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "E_multi_turn_2",
+   "execution_mode": "real_model",
+   "run_id": "3e704051-885a-4157-b6d9-5eb5129fc9ff",
+   "trace_id": "898d019517d09c87b8abef377e5f2cf0",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": false,
+   "firstResponseMs": 2346,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 2346,
+   "savedMs": 2360,
+   "durationMs": 3263,
+   "client_http_ms": 3293.518,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 15.331,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 6,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 3714,
+    "output_tokens": 142,
+    "total_tokens": 3856
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 3714,
+    "output_tokens": 142,
+    "total_tokens": 3856
+   },
+   "root_tokens": {
+    "input_tokens": 3714,
+    "output_tokens": 142,
+    "total_tokens": 3856
+   },
+   "db_tokens": {
+    "input_tokens": 3714,
+    "output_tokens": 142,
+    "total_tokens": 3856
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "llm.learning:ok": 1,
+    "agent.learning:completed": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 3,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 6,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=498)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=496, unknownUsage=False, tokens=317/9/326)",
+    "├─ agent.learning [AGENT] (status=completed, latencyMs=1804)",
+    "│  └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=1802, unknownUsage=False, tokens=2313/52/2365)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=863, unknownUsage=False, tokens=1084/81/1165)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "E_multi_turn_3",
+   "execution_mode": "real_model",
+   "run_id": "9d54074b-0828-4afa-ab3f-f4291018116d",
+   "trace_id": "e93ac72e8e966fe87f15484a8f52da3e",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": true,
+   "firstResponseMs": 754,
+   "firstResponseKind": "stream_delta",
+   "answerReadyMs": 1295,
+   "savedMs": 1305,
+   "durationMs": 2572,
+   "client_http_ms": 2602.81,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 12.696,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 6,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 3857,
+    "output_tokens": 151,
+    "total_tokens": 4008
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 3857,
+    "output_tokens": 151,
+    "total_tokens": 4008
+   },
+   "root_tokens": {
+    "input_tokens": 3857,
+    "output_tokens": 151,
+    "total_tokens": 4008
+   },
+   "db_tokens": {
+    "input_tokens": 3857,
+    "output_tokens": 151,
+    "total_tokens": 4008
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "llm.learning:ok": 1,
+    "agent.learning:completed": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [
+    {
+     "name": "llm.learning",
+     "ttftMs_meta": 243,
+     "cloud_ttft_s": 0.243,
+     "latency_s": 0.775
+    }
+   ],
+   "node_count_by_type": {
+    "GENERATION": 3,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 6,
+    "cloud_nonnull_ttft_count": 1,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=475)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=473, unknownUsage=False, tokens=260/9/269)",
+    "├─ agent.learning [AGENT] (status=completed, latencyMs=787)",
+    "│  └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=776, ttftMs=243, unknownUsage=False, tokens=2422/22/2444)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=1224, unknownUsage=False, tokens=1175/120/1295)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "F1_budget_exceeded_real",
+   "execution_mode": "real_model",
+   "run_id": "9cc8b243-2c5a-4b8c-a672-6da288956d0b",
+   "trace_id": "eeef54f8a2e7c99a484b40f4c1de2b1c",
+   "expected_trace_status": "budget_exceeded",
+   "root_metadata_status": "budget_exceeded",
+   "root_status_message": "budget_exceeded",
+   "db_status": "failed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": false,
+   "firstResponseMs": null,
+   "firstResponseKind": null,
+   "answerReadyMs": null,
+   "savedMs": null,
+   "durationMs": 700,
+   "client_http_ms": 734.195,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 11.933,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 1,
+   "tool_calls": 0,
+   "cloud_observations": 4,
+   "cloud_generations": 1,
+   "local_model_receipts": 1,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 218,
+    "output_tokens": 9,
+    "total_tokens": 227
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 218,
+    "output_tokens": 9,
+    "total_tokens": 227
+   },
+   "root_tokens": {
+    "input_tokens": 218,
+    "output_tokens": 9,
+    "total_tokens": 227
+   },
+   "db_tokens": {
+    "input_tokens": 218,
+    "output_tokens": 9,
+    "total_tokens": 227
+   },
+   "generation_names": {
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "agent.learning:budget_exceeded": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:budget_exceeded": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "AGENT": 2,
+    "GENERATION": 1,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 4,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=budget_exceeded, level=ERROR)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=655)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=653, unknownUsage=False, tokens=218/9/227)",
+    "└─ agent.learning [AGENT] (status=budget_exceeded, latencyMs=8, level=ERROR)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "F2_user_cancel_real_stream",
+   "execution_mode": "real_model",
+   "run_id": "85796f7e-22d4-47e0-bfb0-18ba47bb5f82",
+   "trace_id": "902b2a5214f72d45f6f7047c085810db",
+   "expected_trace_status": "cancelled",
+   "root_metadata_status": "cancelled",
+   "root_status_message": "cancelled",
+   "db_status": "cancelled",
+   "route": "learning",
+   "agent": "learning",
+   "stream": true,
+   "firstResponseMs": 818,
+   "firstResponseKind": "stream_delta",
+   "answerReadyMs": null,
+   "savedMs": null,
+   "durationMs": 919,
+   "client_http_ms": 946.529,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 10.957,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 5,
+   "cloud_generations": 2,
+   "local_model_receipts": 2,
+   "unknown_model_usage_local": 1,
+   "missing_usage_generations_cloud": 1,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 228,
+    "output_tokens": 9,
+    "total_tokens": 237
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 228,
+    "output_tokens": 9,
+    "total_tokens": 237
+   },
+   "root_tokens": {
+    "input_tokens": 228,
+    "output_tokens": 9,
+    "total_tokens": 237
+   },
+   "db_tokens": {
+    "input_tokens": 228,
+    "output_tokens": 9,
+    "total_tokens": 237
+   },
+   "generation_names": {
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.learning:cancelled": 1,
+    "agent.learning:cancelled": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:cancelled": 1
+   },
+   "ttft_samples": [
+    {
+     "name": "llm.learning",
+     "ttftMs_meta": 313,
+     "cloud_ttft_s": 0.313,
+     "latency_s": 0.407
+    }
+   ],
+   "node_count_by_type": {
+    "GENERATION": 2,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 5,
+    "cloud_nonnull_ttft_count": 1,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=cancelled, level=WARNING)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=472)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=470, unknownUsage=False, tokens=228/9/237)",
+    "└─ agent.learning [AGENT] (status=cancelled, latencyMs=426, level=WARNING)",
+    "   └─ llm.learning [GENERATION] (status=cancelled, model=qwen-plus, latencyMs=407, ttftMs=313, unknownUsage=True, level=WARNING)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "CM1_handoff",
+   "execution_mode": "controlled_mock",
+   "run_id": "e36e5349-afbb-44c7-a9a7-983300ba21b5",
+   "trace_id": "acdc0addcb99c8767168aa76a881eafb",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "manager",
+   "stream": true,
+   "firstResponseMs": 468,
+   "firstResponseKind": "stream_delta",
+   "answerReadyMs": 711,
+   "savedMs": 723,
+   "durationMs": 723,
+   "client_http_ms": 752.558,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 10.154,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 3,
+   "tool_calls": 0,
+   "cloud_observations": 8,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "root_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "db_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "generation_names": {
+    "llm.manager": 1,
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "agent.manager:completed": 1,
+    "llm.manager:ok": 1,
+    "handoff.learning->manager:completed": 1,
+    "llm.learning:ok": 1,
+    "agent.learning:handoff": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [
+    {
+     "name": "llm.manager",
+     "ttftMs_meta": 66,
+     "cloud_ttft_s": 0.066,
+     "latency_s": 0.301
+    }
+   ],
+   "node_count_by_type": {
+    "AGENT": 3,
+    "GENERATION": 3,
+    "SPAN": 2
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 7,
+    "cloud_nonnull_ttft_count": 1,
+    "handoff_spans": 1,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=41)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=39, unknownUsage=False, tokens=11/3/14)",
+    "├─ agent.learning [AGENT] (status=handoff, latencyMs=333)",
+    "│  ├─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=318, unknownUsage=False, tokens=11/3/14)",
+    "│  └─ handoff.learning->manager [SPAN] (status=completed, latencyMs=0)",
+    "└─ agent.manager [AGENT] (status=completed, latencyMs=302)",
+    "   └─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=301, ttftMs=66, unknownUsage=False, tokens=11/3/14)"
+   ],
+   "extra_checks": {
+    "cm1_exact_handoff_tree": true
+   }
+  },
+  {
+   "name": "CM2_parallel_delegation_tools",
+   "execution_mode": "controlled_mock",
+   "run_id": "8c88551f-6f3a-46c5-a7aa-34a805eab451",
+   "trace_id": "d9affadb1dd6210c8bebb3eb09650d53",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "manager",
+   "agent": "manager",
+   "stream": false,
+   "firstResponseMs": 279,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 279,
+   "savedMs": 291,
+   "durationMs": 291,
+   "client_http_ms": 320.095,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 9.784,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 7,
+   "tool_calls": 4,
+   "cloud_observations": 16,
+   "cloud_generations": 7,
+   "local_model_receipts": 7,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 77,
+    "output_tokens": 21,
+    "total_tokens": 98
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 77,
+    "output_tokens": 21,
+    "total_tokens": 98
+   },
+   "root_tokens": {
+    "input_tokens": 77,
+    "output_tokens": 21,
+    "total_tokens": 98
+   },
+   "db_tokens": {
+    "input_tokens": 77,
+    "output_tokens": 21,
+    "total_tokens": 98
+   },
+   "generation_names": {
+    "llm.manager": 2,
+    "llm.learning": 2,
+    "llm.career": 2,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.manager:ok": 2,
+    "llm.learning:ok": 2,
+    "llm.career:ok": 2,
+    "tool.list_files:ok": 2,
+    "agent.career:completed": 1,
+    "agent.learning:completed": 1,
+    "tool.ask_career:ok": 1,
+    "tool.ask_learning:ok": 1,
+    "agent.manager:completed": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 7,
+    "TOOL": 4,
+    "AGENT": 4,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 16,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 2,
+    "delegation_tool_ids": [
+     "call_cm_c1a5db4fbfc6_1",
+     "call_cm_801a07913fd6_0"
+    ]
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=49)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=46, unknownUsage=False, tokens=11/3/14)",
+    "└─ agent.manager [AGENT] (status=completed, latencyMs=195)",
+    "   ├─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=41, unknownUsage=False, tokens=11/3/14)",
+    "   ├─ tool.ask_learning [TOOL] (status=ok, latencyMs=109)",
+    "   │  └─ agent.learning [AGENT] (status=completed, latencyMs=107)",
+    "   │     ├─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=42, unknownUsage=False, tokens=11/3/14)",
+    "   │     ├─ tool.list_files [TOOL] (status=ok, latencyMs=5)",
+    "   │     └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=54, unknownUsage=False, tokens=11/3/14)",
+    "   ├─ tool.ask_career [TOOL] (status=ok, latencyMs=109)",
+    "   │  └─ agent.career [AGENT] (status=completed, latencyMs=107)",
+    "   │     ├─ llm.career [GENERATION] (status=ok, model=qwen-plus, latencyMs=42, unknownUsage=False, tokens=11/3/14)",
+    "   │     ├─ tool.list_files [TOOL] (status=ok, latencyMs=2)",
+    "   │     └─ llm.career [GENERATION] (status=ok, model=qwen-plus, latencyMs=55, unknownUsage=False, tokens=11/3/14)",
+    "   └─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=31, unknownUsage=False, tokens=11/3/14)"
+   ],
+   "extra_checks": {
+    "cm2_parallel_topology_exact": true
+   }
+  },
+  {
+   "name": "CM3_concurrent_same_tools",
+   "execution_mode": "controlled_mock",
+   "run_id": "a8c07437-86f1-4e96-b9af-d3db00f88814",
+   "trace_id": "0e005a6ed23cfa634a9e5c3459ac45ce",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": true,
+   "firstResponseMs": 463,
+   "firstResponseKind": "stream_delta",
+   "answerReadyMs": 717,
+   "savedMs": 728,
+   "durationMs": 728,
+   "client_http_ms": 756.943,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 8.968,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 3,
+   "tool_calls": 2,
+   "cloud_observations": 8,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "root_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "db_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "generation_names": {
+    "llm.learning": 2,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.learning:ok": 2,
+    "tool.list_files:ok": 2,
+    "agent.learning:completed": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [
+    {
+     "name": "llm.learning",
+     "ttftMs_meta": 63,
+     "cloud_ttft_s": 0.063,
+     "latency_s": 0.308
+    }
+   ],
+   "node_count_by_type": {
+    "GENERATION": 3,
+    "TOOL": 2,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 8,
+    "cloud_nonnull_ttft_count": 1,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=55)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=52, unknownUsage=False, tokens=11/3/14)",
+    "└─ agent.learning [AGENT] (status=completed, latencyMs=638)",
+    "   ├─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=299, unknownUsage=False, tokens=11/3/14)",
+    "   ├─ tool.list_files [TOOL] (status=ok, latencyMs=4)",
+    "   ├─ tool.list_files [TOOL] (status=ok, latencyMs=3)",
+    "   └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=309, ttftMs=63, unknownUsage=False, tokens=11/3/14)"
+   ],
+   "extra_checks": {
+    "cm3_two_distinct_tool_ids_same_agent": true
+   }
+  },
+  {
+   "name": "CM4_provider_failure",
+   "execution_mode": "controlled_mock",
+   "run_id": "a8090432-9c68-4931-8598-271a863bdbb2",
+   "trace_id": "f3fe76afa188f403416899a7fd4fd18a",
+   "expected_trace_status": "failed",
+   "root_metadata_status": "failed",
+   "root_status_message": "failed",
+   "db_status": "failed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": false,
+   "firstResponseMs": null,
+   "firstResponseKind": null,
+   "answerReadyMs": null,
+   "savedMs": null,
+   "durationMs": 144,
+   "client_http_ms": 178.622,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 8.73,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 5,
+   "cloud_generations": 2,
+   "local_model_receipts": 2,
+   "unknown_model_usage_local": 1,
+   "missing_usage_generations_cloud": 1,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "root_tokens": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "db_tokens": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "generation_names": {
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "agent.learning:failed": 1,
+    "llm.learning:error": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:failed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "AGENT": 2,
+    "GENERATION": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 5,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=failed, level=ERROR)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=50)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=47, unknownUsage=False, tokens=11/3/14)",
+    "└─ agent.learning [AGENT] (status=failed, latencyMs=58, level=ERROR)",
+    "   └─ llm.learning [GENERATION] (status=error, model=qwen-plus, latencyMs=50, unknownUsage=True, level=ERROR)"
+   ],
+   "extra_checks": {
+    "cm4_error_generation_marked": true
+   }
+  },
+  {
+   "name": "CM5_router_degraded",
+   "execution_mode": "controlled_mock",
+   "run_id": "cca54a0b-eca6-4bb9-b467-3b73d78e3779",
+   "trace_id": "1464590e86b9681ba32ad124f8293d87",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "manager",
+   "agent": "manager",
+   "stream": false,
+   "firstResponseMs": 154,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 154,
+   "savedMs": 166,
+   "durationMs": 166,
+   "client_http_ms": 199.043,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 8.479,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 5,
+   "cloud_generations": 2,
+   "local_model_receipts": 2,
+   "unknown_model_usage_local": 1,
+   "missing_usage_generations_cloud": 1,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "root_tokens": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "db_tokens": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "generation_names": {
+    "llm.manager": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "agent.manager:completed": 1,
+    "llm.manager:ok": 1,
+    "llm.router:error": 1,
+    "router:degraded": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "AGENT": 2,
+    "GENERATION": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 5,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=degraded, model=qwen-flash, latencyMs=60, level=WARNING)",
+    "│  └─ llm.router [GENERATION] (status=error, model=qwen-flash, latencyMs=58, unknownUsage=True, level=ERROR)",
+    "└─ agent.manager [AGENT] (status=completed, latencyMs=54)",
+    "   └─ llm.manager [GENERATION] (status=ok, model=qwen-plus, latencyMs=53, unknownUsage=False, tokens=11/3/14)"
+   ],
+   "extra_checks": {
+    "cm5_router_fallback_degraded": true
+   }
+  },
+  {
+   "name": "CM6_seed_turn_1",
+   "execution_mode": "controlled_mock",
+   "run_id": "aed7c50f-b01d-4b62-9eba-114e948bc8cf",
+   "trace_id": "4f9e3a43a19670a910a167317f6bc41d",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": false,
+   "firstResponseMs": 125,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 125,
+   "savedMs": 136,
+   "durationMs": 228,
+   "client_http_ms": 257.832,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 8.17,
+   "settled_visible_s": 11.399,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 6,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "root_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "db_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "agent.learning:completed": 1,
+    "llm.learning:ok": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 3,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 6,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=47)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=44, unknownUsage=False, tokens=11/3/14)",
+    "├─ agent.learning [AGENT] (status=completed, latencyMs=39)",
+    "│  └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=38, unknownUsage=False, tokens=11/3/14)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=52, unknownUsage=False, tokens=11/3/14)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "CM6_seed_turn_2",
+   "execution_mode": "controlled_mock",
+   "run_id": "61ff4237-c51e-4e32-bfaa-1d141b05ca9d",
+   "trace_id": "8448dd5ed9c54d45a5b0c343b635aa5f",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": false,
+   "firstResponseMs": 145,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 145,
+   "savedMs": 157,
+   "durationMs": 246,
+   "client_http_ms": 276.653,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 7.865,
+   "settled_visible_s": 16.102,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 6,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "root_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "db_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "llm.learning:ok": 1,
+    "agent.learning:completed": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 3,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 6,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=51)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=48, unknownUsage=False, tokens=11/3/14)",
+    "├─ agent.learning [AGENT] (status=completed, latencyMs=50)",
+    "│  └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=49, unknownUsage=False, tokens=11/3/14)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=53, unknownUsage=False, tokens=11/3/14)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "CM6_seed_turn_3",
+   "execution_mode": "controlled_mock",
+   "run_id": "2568c01a-95ba-44d6-8ce5-be0af0e434aa",
+   "trace_id": "0555d4a7eb4dd0e65799178383c56ad2",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": false,
+   "firstResponseMs": 119,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 119,
+   "savedMs": 132,
+   "durationMs": 212,
+   "client_http_ms": 241.446,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 12.431,
+   "settled_visible_s": 16.102,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 6,
+   "cloud_generations": 3,
+   "local_model_receipts": 3,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "root_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "db_tokens": {
+    "input_tokens": 33,
+    "output_tokens": 9,
+    "total_tokens": 42
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "agent.learning:completed": 1,
+    "llm.learning:ok": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 3,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 6,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=42)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=39, unknownUsage=False, tokens=11/3/14)",
+    "├─ agent.learning [AGENT] (status=completed, latencyMs=43)",
+    "│  └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=42, unknownUsage=False, tokens=11/3/14)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=50, unknownUsage=False, tokens=11/3/14)"
+   ],
+   "extra_checks": {}
+  },
+  {
+   "name": "CM6_summary_and_memory",
+   "execution_mode": "controlled_mock",
+   "run_id": "6342a1ce-41af-4c3d-b7c6-5a1d969a9571",
+   "trace_id": "93d540854264f0055ea6bf5b94969f68",
+   "expected_trace_status": "completed",
+   "root_metadata_status": "completed",
+   "root_status_message": "completed",
+   "db_status": "completed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": false,
+   "firstResponseMs": 167,
+   "firstResponseKind": "non_stream_answer",
+   "answerReadyMs": 167,
+   "savedMs": 178,
+   "durationMs": 260,
+   "client_http_ms": 291.754,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 12.109,
+   "settled_visible_s": 16.102,
+   "model_calls_business": 3,
+   "tool_calls": 0,
+   "cloud_observations": 7,
+   "cloud_generations": 4,
+   "local_model_receipts": 4,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 1,
+   "cloud_tokens_sum": {
+    "input_tokens": 44,
+    "output_tokens": 12,
+    "total_tokens": 56
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 44,
+    "output_tokens": 12,
+    "total_tokens": 56
+   },
+   "root_tokens": {
+    "input_tokens": 44,
+    "output_tokens": 12,
+    "total_tokens": 56
+   },
+   "db_tokens": {
+    "input_tokens": 44,
+    "output_tokens": 12,
+    "total_tokens": 56
+   },
+   "generation_names": {
+    "llm.memory": 1,
+    "llm.learning": 1,
+    "llm.summary": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.memory:ok": 1,
+    "llm.learning:ok": 1,
+    "agent.learning:completed": 1,
+    "llm.summary:ok": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:completed": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "GENERATION": 4,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 7,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=completed)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=45)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=42, unknownUsage=False, tokens=11/3/14)",
+    "├─ llm.summary [GENERATION] (status=ok, model=qwen-flash, latencyMs=42, unknownUsage=False, tokens=11/3/14)",
+    "├─ agent.learning [AGENT] (status=completed, latencyMs=44)",
+    "│  └─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=42, unknownUsage=False, tokens=11/3/14)",
+    "└─ llm.memory [GENERATION] (status=ok, model=qwen-flash, latencyMs=53, unknownUsage=False, tokens=11/3/14)"
+   ],
+   "extra_checks": {
+    "cm6_summary_and_memory_gens_under_root": true
+   }
+  },
+  {
+   "name": "CM7_tool_budget_rejected",
+   "execution_mode": "controlled_mock",
+   "run_id": "6905e4bf-54da-4330-8276-634e92ac0614",
+   "trace_id": "87b2b7a31fa680bea71b397d94d010d5",
+   "expected_trace_status": "budget_exceeded",
+   "root_metadata_status": "budget_exceeded",
+   "root_status_message": "budget_exceeded",
+   "db_status": "failed",
+   "route": "learning",
+   "agent": "learning",
+   "stream": false,
+   "firstResponseMs": null,
+   "firstResponseKind": null,
+   "answerReadyMs": null,
+   "savedMs": null,
+   "durationMs": 133,
+   "client_http_ms": 163.286,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 11.895,
+   "settled_visible_s": 16.102,
+   "model_calls_business": 2,
+   "tool_calls": 1,
+   "cloud_observations": 7,
+   "cloud_generations": 2,
+   "local_model_receipts": 2,
+   "unknown_model_usage_local": 0,
+   "missing_usage_generations_cloud": 0,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 22,
+    "output_tokens": 6,
+    "total_tokens": 28
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 22,
+    "output_tokens": 6,
+    "total_tokens": 28
+   },
+   "root_tokens": {
+    "input_tokens": 22,
+    "output_tokens": 6,
+    "total_tokens": 28
+   },
+   "db_tokens": {
+    "input_tokens": 22,
+    "output_tokens": 6,
+    "total_tokens": 28
+   },
+   "generation_names": {
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "tool.list_files:rejected": 1,
+    "tool.list_files:cancelled": 1,
+    "llm.learning:ok": 1,
+    "agent.learning:budget_exceeded": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:budget_exceeded": 1
+   },
+   "ttft_samples": [],
+   "node_count_by_type": {
+    "TOOL": 2,
+    "GENERATION": 2,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 7,
+    "cloud_nonnull_ttft_count": 0,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=budget_exceeded, level=ERROR)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=54)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=52, unknownUsage=False, tokens=11/3/14)",
+    "└─ agent.learning [AGENT] (status=budget_exceeded, latencyMs=50, level=ERROR)",
+    "   ├─ llm.learning [GENERATION] (status=ok, model=qwen-plus, latencyMs=40, unknownUsage=False, tokens=11/3/14)",
+    "   ├─ tool.list_files [TOOL] (status=rejected, latencyMs=1, level=WARNING)",
+    "   └─ tool.list_files [TOOL] (status=cancelled, latencyMs=8, level=WARNING)"
+   ],
+   "extra_checks": {
+    "cm7_tool_rejected_or_budget_ended": true
+   }
+  },
+  {
+   "name": "CM8_user_cancel_mock",
+   "execution_mode": "controlled_mock",
+   "run_id": "2bc50f65-dd78-4310-ac00-29836f31ea34",
+   "trace_id": "fa3158657a511ec7601fafc3c3d89998",
+   "expected_trace_status": "cancelled",
+   "root_metadata_status": "cancelled",
+   "root_status_message": "cancelled",
+   "db_status": "cancelled",
+   "route": "learning",
+   "agent": "learning",
+   "stream": true,
+   "firstResponseMs": 77,
+   "firstResponseKind": "stream_delta",
+   "answerReadyMs": null,
+   "savedMs": null,
+   "durationMs": 165,
+   "client_http_ms": 193.09,
+   "client_first_delta_ms": null,
+   "first_row_visible_s": 11.643,
+   "settled_visible_s": 16.102,
+   "model_calls_business": 2,
+   "tool_calls": 0,
+   "cloud_observations": 5,
+   "cloud_generations": 2,
+   "local_model_receipts": 2,
+   "unknown_model_usage_local": 1,
+   "missing_usage_generations_cloud": 1,
+   "memory_generations": 0,
+   "cloud_tokens_sum": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "receipt_tokens_sum": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "root_tokens": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "db_tokens": {
+    "input_tokens": 11,
+    "output_tokens": 3,
+    "total_tokens": 14
+   },
+   "generation_names": {
+    "llm.learning": 1,
+    "llm.router": 1
+   },
+   "span_statuses": {
+    "llm.learning:cancelled": 1,
+    "agent.learning:cancelled": 1,
+    "llm.router:ok": 1,
+    "router:ok": 1,
+    "growagent.run:cancelled": 1
+   },
+   "ttft_samples": [
+    {
+     "name": "llm.learning",
+     "ttftMs_meta": 2,
+     "cloud_ttft_s": 0.002,
+     "latency_s": 0.083
+    }
+   ],
+   "node_count_by_type": {
+    "GENERATION": 2,
+    "AGENT": 2,
+    "SPAN": 1
+   },
+   "checks": {
+    "unique_root_trace": true,
+    "session_anonymized": true,
+    "hierarchy_ok": true,
+    "handoff_aat_ok": true,
+    "no_parallel_crosswire": true,
+    "generation_count_ok": true,
+    "token_reconciliation_ok": true,
+    "timing_ok": true,
+    "terminal_status_ok": true,
+    "memory_no_duplicate_trace_ok": true,
+    "privacy_ok": true
+   },
+   "verified": true,
+   "diagnostics": {
+    "leaked_markers_count": 0,
+    "leaked_marker_lengths": [],
+    "unexpected_metadata_keys": [],
+    "io_absent": true,
+    "cloud_nonnull_latency_count": 5,
+    "cloud_nonnull_ttft_count": 1,
+    "handoff_spans": 0,
+    "ask_tool_spans": 0,
+    "delegation_tool_ids": []
+   },
+   "execution_tree": [
+    "growagent.run [AGENT] (status=cancelled, level=WARNING)",
+    "├─ router [SPAN] (status=ok, model=qwen-flash, latencyMs=44)",
+    "│  └─ llm.router [GENERATION] (status=ok, model=qwen-flash, latencyMs=42, unknownUsage=False, tokens=11/3/14)",
+    "└─ agent.learning [AGENT] (status=cancelled, latencyMs=104, level=WARNING)",
+    "   └─ llm.learning [GENERATION] (status=cancelled, model=qwen-plus, latencyMs=83, ttftMs=2, unknownUsage=True, level=WARNING)"
+   ],
+   "extra_checks": {
+    "cm8_cancelled_gen_warning_level": true
+   }
+  }
+ ]
+}

@@ -309,6 +309,7 @@ def _iter_layouts(
     on_submit=None,
     on_upload=None,
     on_cleanup=None,
+    metrics=None,
 ):
     client = httpx.Client(timeout=s.rag_timeout)
     uploaded_id = None
@@ -367,6 +368,7 @@ def _iter_layouts(
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RemoteTimeoutError("百炼解析超时，请检查远程任务状态")
+            cycle_started = time.perf_counter()
             payload = post(
                 client,
                 base + "result",
@@ -378,8 +380,24 @@ def _iter_layouts(
                 raise CloudError("百炼解析结果格式异常")
             status = data.get("status")
             if status in ("init", "processing", "queued", "running"):
-                time.sleep(min(2.0, max(0.0, deadline - time.monotonic())))
+                wait = min(2.0, max(0.0, deadline - time.monotonic()))
+                if wait > 0:
+                    time.sleep(wait)
+                if metrics is not None:
+                    metrics["parsex_polls"] = metrics.get("parsex_polls", 0) + 1
+                    metrics["parsex_poll_ms"] = round(
+                        metrics.get("parsex_poll_ms", 0.0)
+                        + (time.perf_counter() - cycle_started) * 1000,
+                        3,
+                    )
                 continue
+            if metrics is not None:
+                metrics["parsex_polls"] = metrics.get("parsex_polls", 0) + 1
+                metrics["parsex_poll_ms"] = round(
+                    metrics.get("parsex_poll_ms", 0.0)
+                    + (time.perf_counter() - cycle_started) * 1000,
+                    3,
+                )
             if status != "success":
                 if status in ("failed", "fail", "error"):
                     raise CloudError("百炼文档解析失败")
@@ -438,7 +456,18 @@ def _iter_layouts(
         client.close()
 
 
-def layouts(path, typ, s, *, parse_id=None, file_id=None, on_submit=None, on_upload=None, on_cleanup=None):
+def layouts(
+    path,
+    typ,
+    s,
+    *,
+    parse_id=None,
+    file_id=None,
+    on_submit=None,
+    on_upload=None,
+    on_cleanup=None,
+    metrics=None,
+):
     """Yield `(text, locator)` layouts in API reading order.
 
     The uploaded Files API object is always cleaned up on success, failure and
@@ -453,4 +482,5 @@ def layouts(path, typ, s, *, parse_id=None, file_id=None, on_submit=None, on_upl
         on_submit=on_submit,
         on_upload=on_upload,
         on_cleanup=on_cleanup,
+        metrics=metrics,
     )

@@ -167,17 +167,33 @@ def search_documents(
     candidate_k: int | None = None,
     document_ids: list[str] | None = None,
     library: KnowledgeDocuments | None = None,
+    metrics: dict | None = None,
 ) -> dict:
+    """Search personal chunks; ``metrics`` is an optional observability sink."""
+
+    def stage(name: str) -> None:
+        if metrics is not None:
+            metrics["stage"] = name
+
+    stage("setup")
     documents = _documents(settings, library)
     if not settings.rag_enabled:
         raise RagError("Personal retrieval disabled")
     started = perf_counter()
+    check_started = perf_counter()
     if settings.cloud:
         # Validate availability before sending the question to a metered service.
+        stage("collection_check")
         index(settings).ensure_collection(create=False)
+    if metrics is not None:
+        metrics["collection_check_ms"] = round(
+            (perf_counter() - check_started) * 1000, 3
+        )
+    stage("embedding")
     embed_started = perf_counter()
     query_vector = embedder(settings).encode_query(query)
     embedding_ms = round((perf_counter() - embed_started) * 1000, 3)
+    stage("search")
     outcome = index(settings).search(
         user_id,
         query_vector,
@@ -186,6 +202,7 @@ def search_documents(
         rrf_k=settings.rag_rrf_k,
         document_ids=document_ids,
     )
+    stage("validation")
     validate_started = perf_counter()
     hits = outcome["results"]
     ready = documents.ready_documents(
@@ -219,9 +236,12 @@ def search_documents(
                 "token_count": chunk["token_count"],
             }
         )
+    validated_count = len(results)
     validation_ms = round((perf_counter() - validate_started) * 1000, 3)
     rerank_ms = 0.0
+    rerank_degraded = False
     if settings.rag_reranker_enabled and results:
+        stage("rerank")
         rerank_started = perf_counter()
         try:
             scores = reranker(settings).score(query, [row["text"] for row in results])
@@ -237,10 +257,35 @@ def search_documents(
             # Optional component: keep the validated hybrid ordering.
             log.warning("Reranker failed: %s", type(exc).__name__)
             rerank_ms = round((perf_counter() - rerank_started) * 1000, 3)
+            rerank_degraded = True
     limit = int(top_k or settings.rag_top_k)
     results = results[:limit]
     for number, row in enumerate(results, start=1):
         row["rank"] = number
+    if metrics is not None:
+        metrics.update(
+            mode=(
+                "hybrid_rrf_rerank"
+                if results and results[0].get("retrieval") == "hybrid_rrf_rerank"
+                else "hybrid_rrf"
+            ),
+            top_k=limit,
+            candidate_k=int(candidate_k or settings.rag_candidate_k),
+            rrf_k=settings.rag_rrf_k,
+            candidate_count=len(hits),
+            validated_count=validated_count,
+            filtered_count=max(0, len(hits) - validated_count),
+            returned_count=len(results),
+            embedding_ms=embedding_ms,
+            search_ms=outcome["search_ms"],
+            validation_ms=validation_ms,
+            rerank_ms=rerank_ms,
+            empty_recall=len(hits) == 0,
+            empty_result=len(results) == 0,
+            rerank_degraded=rerank_degraded,
+            latency_ms=round((perf_counter() - started) * 1000, 3),
+            stage="complete",
+        )
     return {
         "query": query,
         "results": results,

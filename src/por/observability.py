@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import threading
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -54,6 +55,12 @@ _STATUSES = frozenset(
         "unconfirmed",
         "incomplete",
         "unknown",
+        "skipped",
+        "updated",
+        "unchanged",
+        "deleted",
+        "retry_scheduled",
+        "empty",
     }
 )
 _FIRST_RESPONSE_KINDS = frozenset(
@@ -62,11 +69,112 @@ _FIRST_RESPONSE_KINDS = frozenset(
 _COMPONENTS = frozenset(
     {"router", "manager", "learning", "career", "summary", "memory", "unknown"}
 )
+_RETRIEVAL_MODES = frozenset({"hybrid_rrf", "hybrid_rrf_rerank"})
+_RAG_BACKENDS = frozenset({"cloud_zilliz", "local_milvus"})
+_SCOPE_KINDS = frozenset({"all", "attachments"})
+_READ_MODES = frozenset({"chunk", "page"})
+_PARSE_METHODS = frozenset(
+    {
+        "local_pdf",
+        "local_docx",
+        "local_pptx",
+        "local_md",
+        "local_txt",
+        "local_json",
+        "local_png",
+        "local_jpg",
+        "local_jpeg",
+        "parsex",
+        "docling_pdf",
+        "docling_docx",
+        "docling_pptx",
+        "docling_md",
+        "docling_png",
+        "docling_jpg",
+        "docling_jpeg",
+        "native_txt",
+        "native_json",
+        "unknown",
+    }
+)
+_PARSE_ROUTES = frozenset({"local", "parsex"})
+_PARSEX_REASONS = frozenset(
+    {
+        "none",
+        "needs_layout",
+        "image_ocr_required",
+        "markdown_table_complex",
+        "markdown_image_or_html_table",
+        "docx_drawing_or_object",
+        "docx_complex_table",
+        "pptx_slide_target",
+        "pptx_shape_or_image",
+        "pptx_empty_slide",
+        "pdf_garbled_text",
+        "pdf_image_may_contain_content",
+        "pdf_ruled_table",
+        "pdf_complex_vectors",
+        "pdf_text_layer_unreadable",
+        "pdf_very_short_text",
+    }
+)
+_FILE_TYPES = frozenset(
+    {"pdf", "docx", "pptx", "md", "txt", "json", "png", "jpg", "jpeg", "markdown", "unknown"}
+)
+_ACTIONS = frozenset({"index", "delete"})
+_FAILURE_STAGES = frozenset(
+    {
+        "setup",
+        "collection_check",
+        "embedding",
+        "search",
+        "validation",
+        "rerank",
+        "limit",
+        "input_validation",
+        "parse",
+        "chunk",
+        "ensure_collection",
+        "index_write",
+        "save_processed",
+        "delete",
+        "attempt_guard",
+        "finalize",
+        "memory_read",
+        "memory_update",
+        "memory_compress",
+        "context_compress",
+        "citation_validate",
+    }
+)
+_WIKI_OPS = frozenset({"create", "update", "read"})
+_WIKI_ERROR_CODES = frozenset(
+    {
+        "path_denied",
+        "wiki_metadata_invalid",
+        "wiki_no_save",
+        "wiki_auto_save_disabled",
+        "write_forbidden",
+        "not_found",
+        "version_conflict",
+        "busy",
+        "file_exists",
+        "too_large",
+        "workspace_error",
+        "error",
+        "unknown",
+    }
+)
+_CONTEXT_OUTCOMES = frozenset(
+    {"triggered_ok", "triggered_failed", "skipped_turns", "skipped_chars"}
+)
+_TRIGGER_REASONS = frozenset({"history_window_exceeded"})
 
 _ALLOWED_METADATA_KEYS = frozenset(
     {
         "runId",
         "sessionHash",
+        "taskHash",
         "route",
         "agent",
         "previousAgent",
@@ -98,9 +206,139 @@ _ALLOWED_METADATA_KEYS = frozenset(
         "unknownUsage",
         "incomplete",
         "receiptKind",
+        "failureStage",
+        "action",
+        "attemptNumber",
+        "retryCount",
+        "fileType",
+        "fileSizeBytes",
+        "pageCount",
+        "segmentCount",
+        "parseMethod",
+        "parseRoute",
+        "parsexReason",
+        "parsexPolls",
+        "parsexPollMs",
+        "chunkCount",
+        "embeddingBatches",
+        "cachedChunks",
+        "queueWaitMs",
+        "claimMs",
+        "parseMs",
+        "chunkMs",
+        "embedMs",
+        "indexMs",
+        "pgSaveMs",
+        "processMs",
+        "uploadToReadyMs",
+        "ensureCollectionMs",
+        "upsertMs",
+        "checkpointMs",
+        "retrievalMode",
+        "ragBackend",
+        "scopeKind",
+        "scopeDocumentCount",
+        "topK",
+        "candidateK",
+        "rrfK",
+        "embeddingMs",
+        "searchMs",
+        "validationMs",
+        "rerankMs",
+        "collectionCheckMs",
+        "candidateCount",
+        "validatedCount",
+        "filteredCount",
+        "returnedCount",
+        "emptyRecall",
+        "emptyResult",
+        "rerankDegraded",
+        "readMode",
+        "offset",
+        "limit",
+        "returnedChars",
+        "historyMessages",
+        "keptMessages",
+        "historyTurns",
+        "keptTurns",
+        "compressed",
+        "triggerReason",
+        "charsBefore",
+        "charsAfter",
+        "summaryChars",
+        "contextBoundary",
+        "contextCompressOutcome",
+        "inputFilterCalls",
+        "summaryInjected",
+        "memoryInjected",
+        "attachmentsInjected",
+        "externalized",
+        "originalChars",
+        "firstReturnedChars",
+        "externalizedChars",
+        "saveMs",
+        "saveFailed",
+        "externalizedCalls",
+        "evidencePageReads",
+        "hasExisting",
+        "memoryChars",
+        "changed",
+        "changedFiles",
+        "profileChars",
+        "progressChars",
+        "calls",
+        "deletedLines",
+        "conflict",
+        "memoryUpdateMs",
+        "wikiOperation",
+        "wikiChanged",
+        "wikiVersionUpdated",
+        "wikiIndexUpdated",
+        "wikiPersistOk",
+        "wikiDeferred",
+        "wikiErrorCode",
+        "wikiCreates",
+        "wikiUpdates",
+        "wikiReads",
+        "wikiFailures",
+        "wikiPersistFailures",
+        "wikiDeferredBackfills",
+        "wikiAutoSave",
+        "citationEvidenceCount",
+        "citationCandidateCount",
+        "citationValidCount",
+        "citationInvalidCount",
+        "citationRemovedCount",
+        "noAnswer",
     }
 )
-_BOOL_METADATA_KEYS = frozenset({"degraded", "stream", "incomplete", "unknownUsage"})
+_BOOL_METADATA_KEYS = frozenset(
+    {
+        "degraded",
+        "stream",
+        "incomplete",
+        "unknownUsage",
+        "emptyRecall",
+        "emptyResult",
+        "rerankDegraded",
+        "compressed",
+        "summaryInjected",
+        "memoryInjected",
+        "attachmentsInjected",
+        "externalized",
+        "saveFailed",
+        "hasExisting",
+        "changed",
+        "conflict",
+        "wikiChanged",
+        "wikiVersionUpdated",
+        "wikiIndexUpdated",
+        "wikiPersistOk",
+        "wikiDeferred",
+        "wikiAutoSave",
+        "noAnswer",
+    }
+)
 _INT_METADATA_KEYS = frozenset(
     {
         "latencyMs",
@@ -117,8 +355,99 @@ _INT_METADATA_KEYS = frozenset(
         "outputTokens",
         "totalTokens",
         "unknownModelUsage",
+        "attemptNumber",
+        "retryCount",
+        "fileSizeBytes",
+        "pageCount",
+        "segmentCount",
+        "parsexPolls",
+        "parsexPollMs",
+        "chunkCount",
+        "embeddingBatches",
+        "cachedChunks",
+        "queueWaitMs",
+        "claimMs",
+        "parseMs",
+        "chunkMs",
+        "embedMs",
+        "indexMs",
+        "pgSaveMs",
+        "processMs",
+        "uploadToReadyMs",
+        "ensureCollectionMs",
+        "upsertMs",
+        "checkpointMs",
+        "scopeDocumentCount",
+        "topK",
+        "candidateK",
+        "rrfK",
+        "embeddingMs",
+        "searchMs",
+        "validationMs",
+        "rerankMs",
+        "collectionCheckMs",
+        "candidateCount",
+        "validatedCount",
+        "filteredCount",
+        "returnedCount",
+        "offset",
+        "limit",
+        "returnedChars",
+        "historyMessages",
+        "keptMessages",
+        "historyTurns",
+        "keptTurns",
+        "charsBefore",
+        "charsAfter",
+        "summaryChars",
+        "contextBoundary",
+        "inputFilterCalls",
+        "originalChars",
+        "firstReturnedChars",
+        "externalizedChars",
+        "saveMs",
+        "externalizedCalls",
+        "evidencePageReads",
+        "memoryChars",
+        "changedFiles",
+        "profileChars",
+        "progressChars",
+        "calls",
+        "deletedLines",
+        "memoryUpdateMs",
+        "wikiCreates",
+        "wikiUpdates",
+        "wikiReads",
+        "wikiFailures",
+        "wikiPersistFailures",
+        "wikiDeferredBackfills",
+        "citationEvidenceCount",
+        "citationCandidateCount",
+        "citationValidCount",
+        "citationInvalidCount",
+        "citationRemovedCount",
     }
 )
+_ENUM_FIELDS: dict[str, frozenset[str]] = {
+    "route": _ROUTES,
+    "status": _STATUSES,
+    "firstResponseKind": _FIRST_RESPONSE_KINDS,
+    "component": _COMPONENTS,
+    "failureStage": _FAILURE_STAGES,
+    "action": _ACTIONS,
+    "fileType": _FILE_TYPES,
+    "parseMethod": _PARSE_METHODS,
+    "parseRoute": _PARSE_ROUTES,
+    "parsexReason": _PARSEX_REASONS,
+    "retrievalMode": _RETRIEVAL_MODES,
+    "ragBackend": _RAG_BACKENDS,
+    "scopeKind": _SCOPE_KINDS,
+    "readMode": _READ_MODES,
+    "triggerReason": _TRIGGER_REASONS,
+    "contextCompressOutcome": _CONTEXT_OUTCOMES,
+    "wikiOperation": _WIKI_OPS,
+    "wikiErrorCode": _WIKI_ERROR_CODES,
+}
 
 _ALLOWED_EXPORT_ATTRIBUTES = frozenset(
     {
@@ -155,25 +484,26 @@ def opaque_session(session_id: str) -> str:
     ]
 
 
+def opaque_task(document_id: str) -> str:
+    """Stable anonymous task correlation key grouping retries of one document."""
+    return hashlib.sha256(f"growagent-rag-task-v1:{document_id}".encode()).hexdigest()[
+        :24
+    ]
+
+
 def _clean_string(key: str, value: Any) -> Any:
     if key == "runId":
         try:
             return str(UUID(str(value)))
         except ValueError:
             return None
-    if key == "sessionHash":
+    if key in {"sessionHash", "taskHash"}:
         text = str(value)
         return text if _HEX_HASH.match(text) else None
-    if key == "route":
-        return value if value in _ROUTES else None
+    if key in _ENUM_FIELDS:
+        return value if value in _ENUM_FIELDS[key] else None
     if key in {"agent", "previousAgent", "fromAgent", "toAgent"}:
         return value if value in _AGENTS else None
-    if key == "component":
-        return value if value in _COMPONENTS else None
-    if key == "status":
-        return value if value in _STATUSES else None
-    if key == "firstResponseKind":
-        return value if value in _FIRST_RESPONSE_KINDS else None
     if key == "errorType":
         return value if isinstance(value, str) and _ERROR_TYPE.match(value) else None
     if key == "callId":
@@ -678,6 +1008,19 @@ class _RunTelemetry:
         self.saved_ms: int | None = None
         self.resets = 0
         self.last_agent = "unknown"
+        self._extra: dict[str, Any] = {
+            "wikiCreates": 0,
+            "wikiUpdates": 0,
+            "wikiReads": 0,
+            "wikiFailures": 0,
+            "wikiPersistFailures": 0,
+            "wikiDeferredBackfills": 0,
+            "externalizedCalls": 0,
+            "evidencePageReads": 0,
+            "inputFilterCalls": 0,
+        }
+        self._memory_update: _SpanHandle | None = None
+        self._aux_spans: list[_SpanHandle] = []
 
         from langfuse import propagate_attributes
 
@@ -741,13 +1084,15 @@ class _RunTelemetry:
             kwargs["model"] = model
         span = self.client.start_observation(**kwargs)
         self._span_types[span.id] = as_type
-        return _SpanHandle(
+        handle = _SpanHandle(
             span=span,
             started=perf_counter(),
             kind=as_type,
             parent_id=parent or None,
             base=_clean_metadata(base or {}),
         )
+        self._aux_spans.append(handle)
+        return handle
 
     @staticmethod
     def _level_for(status: str) -> str:
@@ -786,6 +1131,130 @@ class _RunTelemetry:
         }
         handle.span.update(**update)
         handle.span.end()
+
+    # -- Context metrics and finer-grained business spans -----------------
+    def note(self, **fields: Any) -> None:
+        for key, value in fields.items():
+            if value is not None:
+                self._extra[key] = value
+
+    def increment(self, key: str, delta: int = 1) -> None:
+        self._extra[key] = int(self._extra.get(key, 0)) + int(delta)
+
+    def tool_note(self, call_id: str | None, **fields: Any) -> None:
+        if call_id is None:
+            return
+        handle = self._open_tools.get(str(call_id))
+        if handle is None or handle.ended:
+            return
+        handle.base.update({key: value for key, value in fields.items() if value is not None})
+
+    def tool_parent_id(self, call_id: str | None) -> str:
+        if call_id is not None:
+            handle = self._open_tools.get(str(call_id))
+            if handle is not None and not handle.ended:
+                return handle.span.id
+        return self.root_id or ""
+
+    def rag_search_start(
+        self,
+        call_id: str | None,
+        *,
+        backend: str,
+        scope_kind: str,
+        scope_document_count: int,
+        top_k: int,
+    ) -> _SpanHandle | None:
+        return self._start_span(
+            name="rag.search",
+            as_type="span",
+            parent_id=self.tool_parent_id(call_id),
+            metadata={
+                "ragBackend": backend,
+                "scopeKind": scope_kind,
+                "scopeDocumentCount": scope_document_count,
+                "topK": top_k,
+            },
+            base={
+                "ragBackend": backend,
+                "scopeKind": scope_kind,
+                "scopeDocumentCount": scope_document_count,
+                "topK": top_k,
+            },
+        )
+
+    def rag_read_start(
+        self,
+        call_id: str | None,
+        *,
+        read_mode: str,
+        offset: int,
+        limit: int,
+    ) -> _SpanHandle | None:
+        return self._start_span(
+            name="rag.read",
+            as_type="span",
+            parent_id=self.tool_parent_id(call_id),
+            metadata={"readMode": read_mode, "offset": offset, "limit": limit},
+            base={"readMode": read_mode, "offset": offset, "limit": limit},
+        )
+
+    def context_compress_start(
+        self,
+        *,
+        history_messages: int,
+        kept_messages: int,
+        history_turns: int,
+        kept_turns: int,
+        chars_before: int,
+    ) -> _SpanHandle | None:
+        self.note(contextCompressOutcome="triggered_ok")
+        return self._start_span(
+            name="context.compress",
+            as_type="span",
+            metadata={
+                "historyMessages": history_messages,
+                "keptMessages": kept_messages,
+                "historyTurns": history_turns,
+                "keptTurns": kept_turns,
+                "compressed": True,
+                "triggerReason": "history_window_exceeded",
+                "charsBefore": chars_before,
+            },
+            base={
+                "historyMessages": history_messages,
+                "keptMessages": kept_messages,
+                "historyTurns": history_turns,
+                "keptTurns": kept_turns,
+                "compressed": True,
+                "triggerReason": "history_window_exceeded",
+                "charsBefore": chars_before,
+            },
+        )
+
+    def memory_read_start(self) -> _SpanHandle | None:
+        return self._start_span(name="memory.read", as_type="span")
+
+    def memory_update_start(self) -> _SpanHandle | None:
+        handle = self._start_span(name="memory.update", as_type="span")
+        self._memory_update = handle if handle is not None and not handle.ended else None
+        return handle
+
+    def memory_compress_start(self) -> _SpanHandle | None:
+        parent = None
+        if self._memory_update is not None and not self._memory_update.ended:
+            parent = self._memory_update.span.id
+        return self._start_span(
+            name="memory.compress", as_type="span", parent_id=parent
+        )
+
+    def citation_start(self, *, evidence_count: int) -> _SpanHandle | None:
+        return self._start_span(
+            name="citation.validate",
+            as_type="span",
+            metadata={"citationEvidenceCount": evidence_count},
+            base={"citationEvidenceCount": evidence_count},
+        )
 
     # -- Route -----------------------------------------------------------
     def route_start(self, model: str) -> _SpanHandle | None:
@@ -1110,6 +1579,7 @@ class _RunTelemetry:
             if self._route is not None and not self._route.ended:
                 self._end_span(self._route, status="failed", error_type=error_type)
                 self._route = None
+            self._close_open_aux(status, error_type)
             final_usage = usage if isinstance(usage, dict) else {}
             final_route = route if route in _ROUTES else "unknown"
             final_agent = (
@@ -1138,6 +1608,7 @@ class _RunTelemetry:
                 "totalTokens": final_usage.get("total_tokens"),
                 "unknownModelUsage": final_usage.get("unknown_model_usage"),
                 "errorType": error_type,
+                **self._extra,
             }
             self.root_span.update(
                 metadata=_clean_metadata(metadata),
@@ -1225,6 +1696,26 @@ class _RunTelemetry:
             except Exception as exc:
                 self._warn("close_tool", exc)
         self._open_tools.clear()
+
+    def _close_open_aux(self, status: str, error_type: str | None) -> None:
+        for handle in self._aux_spans:
+            try:
+                if handle.ended:
+                    continue
+                mapped = (
+                    "cancelled"
+                    if status == "cancelled"
+                    else ("budget_exceeded" if status == "budget_exceeded" else "failed")
+                )
+                self._end_span(
+                    handle,
+                    status=mapped,
+                    error_type=None if mapped == "cancelled" else error_type,
+                    extra={"incomplete": True},
+                )
+            except Exception as exc:
+                self._warn("close_aux", exc)
+        self._aux_spans.clear()
 
     def _close_open_agents(self, status: str, error_type: str | None) -> None:
         for name, stack in list(self._open_agents.items()):
@@ -1369,3 +1860,896 @@ def record_reset(run: Any) -> None:
             telemetry.record_reset()
     except Exception as exc:
         log.warning("Observability reset mark failed error=%s", type(exc).__name__)
+
+
+# ---------------------------------------------------------------------------
+# Phase 05.2 business-stage helpers (RAG, context, memory, wiki, citations)
+# ---------------------------------------------------------------------------
+
+
+def _ms(value: Any) -> int | None:
+    """Round a non-negative numeric duration/size into a safe non-negative int."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value < 0 or value != value or value == float("inf"):
+        return None
+    try:
+        return int(round(value))
+    except (OverflowError, ValueError):
+        return None
+
+
+def _as_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def rag_search_start(
+    run: Any,
+    call_id: str | None,
+    *,
+    backend: str,
+    scope_kind: str,
+    scope_document_count: int,
+    top_k: int,
+) -> Any:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return None
+        return telemetry.rag_search_start(
+            call_id,
+            backend=backend,
+            scope_kind=scope_kind,
+            scope_document_count=scope_document_count,
+            top_k=top_k,
+        )
+    except Exception as exc:
+        log.warning("Observability rag search start failed error=%s", type(exc).__name__)
+        return None
+
+
+def rag_search_end(
+    run: Any,
+    handle: Any,
+    *,
+    status: str,
+    metrics: dict | None = None,
+    error_type: str | None = None,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None or handle is None:
+            return
+        source = metrics if isinstance(metrics, dict) else {}
+        metadata: dict[str, Any] = {}
+        mode = source.get("mode")
+        if mode in _RETRIEVAL_MODES:
+            metadata["retrievalMode"] = mode
+        for key, metric in (
+            ("embeddingMs", "embedding_ms"),
+            ("searchMs", "search_ms"),
+            ("validationMs", "validation_ms"),
+            ("rerankMs", "rerank_ms"),
+            ("collectionCheckMs", "collection_check_ms"),
+        ):
+            value = _ms(source.get(metric))
+            if value is not None:
+                metadata[key] = value
+        for key, metric in (
+            ("candidateK", "candidate_k"),
+            ("rrfK", "rrf_k"),
+            ("candidateCount", "candidate_count"),
+            ("validatedCount", "validated_count"),
+            ("filteredCount", "filtered_count"),
+            ("returnedCount", "returned_count"),
+        ):
+            value = _as_int(source.get(metric))
+            if value is not None:
+                metadata[key] = value
+        for key, metric in (
+            ("emptyRecall", "empty_recall"),
+            ("emptyResult", "empty_result"),
+            ("rerankDegraded", "rerank_degraded"),
+        ):
+            value = source.get(metric)
+            if isinstance(value, bool):
+                metadata[key] = value
+        if status == "failed":
+            stage = source.get("stage")
+            if stage in _FAILURE_STAGES:
+                metadata["failureStage"] = stage
+        if error_type:
+            metadata["errorType"] = error_type
+        telemetry._end_span(
+            handle,
+            status=status,
+            metadata=metadata,
+            error_type=error_type,
+            level=(
+                "WARNING"
+                if status in {"degraded", "cancelled"}
+                else ("ERROR" if status == "failed" else "DEFAULT")
+            ),
+        )
+    except Exception as exc:
+        log.warning("Observability rag search end failed error=%s", type(exc).__name__)
+
+
+def rag_read_start(
+    run: Any,
+    call_id: str | None,
+    *,
+    read_mode: str,
+    offset: int,
+    limit: int,
+) -> Any:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return None
+        return telemetry.rag_read_start(
+            call_id, read_mode=read_mode, offset=offset, limit=limit
+        )
+    except Exception as exc:
+        log.warning("Observability rag read start failed error=%s", type(exc).__name__)
+        return None
+
+
+def rag_read_end(
+    run: Any,
+    handle: Any,
+    *,
+    status: str,
+    returned_chars: int | None = None,
+    error_type: str | None = None,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None or handle is None:
+            return
+        metadata: dict[str, Any] = {}
+        chars = _as_int(returned_chars)
+        if chars is not None:
+            metadata["returnedChars"] = chars
+        if error_type:
+            metadata["errorType"] = error_type
+        telemetry._end_span(
+            handle,
+            status=status,
+            metadata=metadata,
+            error_type=error_type,
+            level=(
+                "WARNING"
+                if status == "cancelled"
+                else ("ERROR" if status == "failed" else "DEFAULT")
+            ),
+        )
+    except Exception as exc:
+        log.warning("Observability rag read end failed error=%s", type(exc).__name__)
+
+
+def context_compress_start(
+    run: Any,
+    *,
+    history_messages: int,
+    kept_messages: int,
+    history_turns: int,
+    kept_turns: int,
+    chars_before: int,
+) -> Any:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return None
+        return telemetry.context_compress_start(
+            history_messages=history_messages,
+            kept_messages=kept_messages,
+            history_turns=history_turns,
+            kept_turns=kept_turns,
+            chars_before=chars_before,
+        )
+    except Exception as exc:
+        log.warning("Observability compress start failed error=%s", type(exc).__name__)
+        return None
+
+
+def record_context_skip(run: Any, outcome: str) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is not None and outcome in _CONTEXT_OUTCOMES:
+            telemetry.note(contextCompressOutcome=outcome)
+    except Exception as exc:
+        log.warning("Observability context skip failed error=%s", type(exc).__name__)
+
+
+def context_compress_end(
+    run: Any,
+    handle: Any,
+    *,
+    status: str,
+    chars_after: int | None = None,
+    summary_chars: int | None = None,
+    boundary: int | None = None,
+    error_type: str | None = None,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None or handle is None:
+            return
+        metadata: dict[str, Any] = {}
+        for key, value in (
+            ("charsAfter", _as_int(chars_after)),
+            ("summaryChars", _as_int(summary_chars)),
+            ("contextBoundary", _as_int(boundary)),
+        ):
+            if value is not None:
+                metadata[key] = value
+        if status != "ok":
+            metadata["compressed"] = False
+            telemetry.note(contextCompressOutcome="triggered_failed")
+        else:
+            telemetry.note(contextCompressOutcome="triggered_ok")
+            if boundary is not None:
+                telemetry.note(contextBoundary=_as_int(boundary))
+        if error_type:
+            metadata["errorType"] = error_type
+        telemetry._end_span(
+            handle,
+            status=status,
+            metadata=metadata,
+            error_type=error_type,
+            level=(
+                "WARNING"
+                if status in {"degraded", "cancelled"}
+                else ("ERROR" if status == "failed" else "DEFAULT")
+            ),
+        )
+    except Exception as exc:
+        log.warning("Observability compress end failed error=%s", type(exc).__name__)
+
+
+def record_input_filter(
+    run: Any,
+    *,
+    summary: bool = False,
+    memory: bool = False,
+    attachments: bool = False,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return
+        telemetry.increment("inputFilterCalls")
+        if summary:
+            telemetry.note(summaryInjected=True)
+        if memory:
+            telemetry.note(memoryInjected=True)
+        if attachments:
+            telemetry.note(attachmentsInjected=True)
+    except Exception as exc:
+        log.warning("Observability input filter failed error=%s", type(exc).__name__)
+
+
+def note_tool_externalization(
+    run: Any,
+    call_id: str | None,
+    *,
+    externalized: bool,
+    original_chars: int,
+    first_returned_chars: int,
+    externalized_chars: int,
+    save_ms: int | None,
+    save_failed: bool,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return
+        fields: dict[str, Any] = {
+            "externalized": bool(externalized),
+            "originalChars": _as_int(original_chars),
+            "firstReturnedChars": _as_int(first_returned_chars),
+            "externalizedChars": _as_int(externalized_chars),
+            "saveFailed": bool(save_failed),
+        }
+        if save_ms is not None:
+            fields["saveMs"] = _ms(save_ms)
+        telemetry.tool_note(call_id, **fields)
+        if externalized:
+            telemetry.increment("externalizedCalls")
+    except Exception as exc:
+        log.warning("Observability externalization failed error=%s", type(exc).__name__)
+
+
+def record_evidence_page_read(run: Any, offset: int) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is not None and isinstance(offset, int) and offset > 0:
+            telemetry.increment("evidencePageReads")
+    except Exception as exc:
+        log.warning("Observability evidence page failed error=%s", type(exc).__name__)
+
+
+def memory_read_start(run: Any) -> Any:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return None
+        return telemetry.memory_read_start()
+    except Exception as exc:
+        log.warning("Observability memory read start failed error=%s", type(exc).__name__)
+        return None
+
+
+def memory_read_end(
+    run: Any,
+    handle: Any,
+    *,
+    status: str,
+    chars: int | None = None,
+    has_existing: bool = False,
+    error_type: str | None = None,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None or handle is None:
+            return
+        metadata: dict[str, Any] = {"hasExisting": bool(has_existing)}
+        value = _as_int(chars)
+        if value is not None:
+            metadata["memoryChars"] = value
+        if error_type:
+            metadata["errorType"] = error_type
+        telemetry._end_span(
+            handle,
+            status=status,
+            metadata=metadata,
+            error_type=error_type,
+            level=(
+                "WARNING"
+                if status == "cancelled"
+                else ("ERROR" if status == "failed" else "DEFAULT")
+            ),
+        )
+    except Exception as exc:
+        log.warning("Observability memory read end failed error=%s", type(exc).__name__)
+
+
+def memory_update_start(run: Any) -> Any:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return None
+        return telemetry.memory_update_start()
+    except Exception as exc:
+        log.warning(
+            "Observability memory update start failed error=%s", type(exc).__name__
+        )
+        return None
+
+
+def memory_update_end(
+    run: Any,
+    handle: Any,
+    *,
+    status: str,
+    chars_before: int | None = None,
+    chars_after: int | None = None,
+    changed: bool | None = None,
+    changed_files: int | None = None,
+    profile_chars: int | None = None,
+    progress_chars: int | None = None,
+    calls: int | None = None,
+    deleted_lines: int | None = None,
+    conflict: bool = False,
+    error_type: str | None = None,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None or handle is None:
+            return
+        metadata: dict[str, Any] = {}
+        for key, raw, clean in (
+            ("charsBefore", chars_before, _as_int),
+            ("charsAfter", chars_after, _as_int),
+            ("changedFiles", changed_files, _as_int),
+            ("profileChars", profile_chars, _as_int),
+            ("progressChars", progress_chars, _as_int),
+            ("calls", calls, _as_int),
+            ("deletedLines", deleted_lines, _as_int),
+        ):
+            value = clean(raw)
+            if value is not None:
+                metadata[key] = value
+        if changed is not None:
+            metadata["changed"] = bool(changed)
+        if conflict:
+            metadata["conflict"] = True
+        if error_type:
+            metadata["errorType"] = error_type
+        telemetry.note(memoryUpdateMs=_ms((perf_counter() - handle.started) * 1000))
+        telemetry._end_span(
+            handle,
+            status=status,
+            metadata=metadata,
+            error_type=error_type,
+            level=(
+                "WARNING"
+                if status == "cancelled"
+                else ("ERROR" if status == "failed" else "DEFAULT")
+            ),
+        )
+        if telemetry._memory_update is handle:
+            telemetry._memory_update = None
+    except Exception as exc:
+        log.warning("Observability memory update end failed error=%s", type(exc).__name__)
+
+
+def memory_compress_start(run: Any) -> Any:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return None
+        return telemetry.memory_compress_start()
+    except Exception as exc:
+        log.warning(
+            "Observability memory compress start failed error=%s", type(exc).__name__
+        )
+        return None
+
+
+def memory_compress_end(
+    run: Any,
+    handle: Any,
+    *,
+    status: str,
+    chars_before: int | None = None,
+    chars_after: int | None = None,
+    error_type: str | None = None,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None or handle is None:
+            return
+        metadata: dict[str, Any] = {}
+        for key, value in (
+            ("charsBefore", _as_int(chars_before)),
+            ("charsAfter", _as_int(chars_after)),
+        ):
+            if value is not None:
+                metadata[key] = value
+        if error_type:
+            metadata["errorType"] = error_type
+        telemetry._end_span(
+            handle,
+            status=status,
+            metadata=metadata,
+            error_type=error_type,
+            level=(
+                "WARNING"
+                if status == "cancelled"
+                else ("ERROR" if status == "failed" else "DEFAULT")
+            ),
+        )
+    except Exception as exc:
+        log.warning(
+            "Observability memory compress end failed error=%s", type(exc).__name__
+        )
+
+
+def record_wiki_operation(
+    run: Any,
+    call_id: str | None,
+    *,
+    operation: str,
+    changed: bool | None = None,
+    version_updated: bool | None = None,
+    index_updated: bool | None = None,
+    persist_ok: bool | None = None,
+    deferred: bool | None = None,
+    error_code: str | None = None,
+    failed: bool = False,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return
+        fields: dict[str, Any] = {"wikiOperation": operation}
+        if changed is not None:
+            fields["wikiChanged"] = bool(changed)
+        if version_updated is not None:
+            fields["wikiVersionUpdated"] = bool(version_updated)
+        if index_updated is not None:
+            fields["wikiIndexUpdated"] = bool(index_updated)
+        if persist_ok is not None:
+            fields["wikiPersistOk"] = bool(persist_ok)
+        if deferred is not None:
+            fields["wikiDeferred"] = bool(deferred)
+        if error_code in _WIKI_ERROR_CODES:
+            fields["wikiErrorCode"] = error_code
+        telemetry.tool_note(call_id, **fields)
+        if failed:
+            telemetry.increment("wikiFailures")
+        elif operation == "create":
+            telemetry.increment("wikiCreates")
+        elif operation == "update":
+            telemetry.increment("wikiUpdates")
+        elif operation == "read":
+            telemetry.increment("wikiReads")
+        if persist_ok is False:
+            telemetry.increment("wikiPersistFailures")
+    except Exception as exc:
+        log.warning("Observability wiki operation failed error=%s", type(exc).__name__)
+
+
+def record_wiki_preference(run: Any, auto_save: bool) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is not None:
+            telemetry.note(wikiAutoSave=bool(auto_save))
+    except Exception as exc:
+        log.warning(
+            "Observability wiki preference failed error=%s", type(exc).__name__
+        )
+
+
+def record_wiki_backfill(run: Any, count: int) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is not None and isinstance(count, int) and count > 0:
+            telemetry.increment("wikiDeferredBackfills", count)
+    except Exception as exc:
+        log.warning("Observability wiki backfill failed error=%s", type(exc).__name__)
+
+
+def record_wiki_persist_failure(run: Any, count: int = 1) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is not None and isinstance(count, int) and count > 0:
+            telemetry.increment("wikiPersistFailures", count)
+    except Exception as exc:
+        log.warning(
+            "Observability wiki persist failure failed error=%s", type(exc).__name__
+        )
+
+
+def citation_start(run: Any, *, evidence_count: int) -> Any:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None:
+            return None
+        return telemetry.citation_start(evidence_count=evidence_count)
+    except Exception as exc:
+        log.warning("Observability citation start failed error=%s", type(exc).__name__)
+        return None
+
+
+def citation_end(
+    run: Any,
+    handle: Any,
+    *,
+    status: str,
+    candidate_count: int | None = None,
+    valid_count: int | None = None,
+    invalid_count: int | None = None,
+    removed_count: int | None = None,
+    no_answer: bool = False,
+    error_type: str | None = None,
+) -> None:
+    try:
+        telemetry = _telemetry(run)
+        if telemetry is None or handle is None:
+            return
+        metadata: dict[str, Any] = {"noAnswer": bool(no_answer)}
+        for key, value in (
+            ("citationCandidateCount", candidate_count),
+            ("citationValidCount", valid_count),
+            ("citationInvalidCount", invalid_count),
+            ("citationRemovedCount", removed_count),
+        ):
+            cleaned = _as_int(value)
+            if cleaned is not None:
+                metadata[key] = cleaned
+        if error_type:
+            metadata["errorType"] = error_type
+        telemetry._end_span(
+            handle,
+            status=status,
+            metadata=metadata,
+            error_type=error_type,
+            level=(
+                "WARNING"
+                if status == "empty"
+                else ("ERROR" if status == "failed" else "DEFAULT")
+            ),
+        )
+    except Exception as exc:
+        log.warning("Observability citation end failed error=%s", type(exc).__name__)
+
+
+# ---------------------------------------------------------------------------
+# Phase 05.2 Worker ingest telemetry (one independent Trace per task attempt)
+# ---------------------------------------------------------------------------
+
+_RAG_TASK_TRACE_NAME = "GrowAgent RAG Task"
+_RAG_ROOT_NAME = "rag.task"
+_WORKER_STEP_STAGES = {
+    "rag.parse": "parse",
+    "rag.chunk": "chunk",
+    "rag.embed": "embedding",
+    "rag.collection": "ensure_collection",
+    "rag.index": "index_write",
+    "rag.save": "save_processed",
+    "rag.delete": "delete",
+}
+
+
+@dataclass
+class _WorkerStep:
+    metadata: dict[str, Any] = field(default_factory=dict)
+    stage: str | None = None
+
+    def set(self, **fields: Any) -> None:
+        for key, value in fields.items():
+            if value is not None:
+                self.metadata[key] = value
+
+
+class _WorkerTelemetry:
+    """Worker-process trace state; all children are direct root children."""
+
+    def __init__(self, client: Any, *, trace_id: str, task_hash: str):
+        self.client = client
+        self.trace_id = trace_id
+        self.task_hash = task_hash
+        self.started = perf_counter()
+        self.failure_stage: str | None = None
+        self._extra: dict[str, Any] = {}
+        self._children: list[_SpanHandle] = []
+        self._closed = False
+        self._attr_cm: Any | None = None
+        self._attr_entered = False
+        self._root: Any | None = None
+        from langfuse import propagate_attributes
+
+        self._attr_cm = propagate_attributes(
+            trace_name=_RAG_TASK_TRACE_NAME,
+            metadata={"taskHash": task_hash},
+        )
+        self._attr_cm.__enter__()
+        self._attr_entered = True
+        try:
+            self._root = client.start_observation(
+                name=_RAG_ROOT_NAME,
+                as_type="span",
+                trace_context={"trace_id": trace_id},
+                metadata=_clean_metadata(
+                    {"taskHash": task_hash, "status": "running"}
+                ),
+            )
+        except Exception:
+            self._exit()
+            raise
+
+    def _exit(self) -> None:
+        if self._attr_entered and self._attr_cm is not None:
+            self._attr_entered = False
+            try:
+                self._attr_cm.__exit__(None, None, None)
+            except Exception:
+                pass
+
+    def set(self, **fields: Any) -> None:
+        for key, value in fields.items():
+            if value is not None:
+                self._extra[key] = value
+
+    def increment(self, key: str, delta: int = 1) -> None:
+        self._extra[key] = int(self._extra.get(key, 0)) + int(delta)
+
+    def child(self, name: str, metadata: dict | None = None) -> _SpanHandle | None:
+        if self._closed or self._root is None:
+            return None
+        span = self.client.start_observation(
+            name=name,
+            as_type="span",
+            trace_context={"trace_id": self.trace_id, "parent_span_id": self._root.id},
+            metadata=_clean_metadata(metadata or {}),
+        )
+        handle = _SpanHandle(
+            span=span,
+            started=perf_counter(),
+            kind="span",
+            parent_id=self._root.id,
+            base=_clean_metadata(metadata or {}),
+        )
+        self._children.append(handle)
+        return handle
+
+    def end_child(
+        self,
+        handle: _SpanHandle | None,
+        *,
+        status: str,
+        metadata: dict | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        if handle is None or handle.ended:
+            return
+        handle.ended = True
+        merged = dict(handle.base)
+        merged.update(metadata or {})
+        merged["status"] = status
+        merged["latencyMs"] = round((perf_counter() - handle.started) * 1000)
+        if error_type:
+            merged["errorType"] = error_type
+        handle.span.update(
+            metadata=_clean_metadata(merged),
+            status_message=status if status in _STATUSES else "failed",
+            level=(
+                "WARNING"
+                if status in {"cancelled", "degraded", "retry_scheduled"}
+                else ("ERROR" if status in {"failed", "error", "empty"} else "DEFAULT")
+            ),
+        )
+        handle.span.end()
+
+    @contextmanager
+    def step(self, name: str, metadata: dict | None = None):
+        stage = _WORKER_STEP_STAGES.get(name, "finalize")
+        step = _WorkerStep(stage=stage)
+        handle = None
+        try:
+            handle = self.child(name, metadata)
+        except Exception as exc:
+            self._warn("child", exc)
+        try:
+            yield step
+        except BaseException as exc:
+            if self.failure_stage is None:
+                self.failure_stage = step.stage
+            if isinstance(exc, BaseException) and type(exc).__name__ == "CancelledError":
+                status = "cancelled"
+            else:
+                status = "failed"
+            try:
+                self.end_child(
+                    handle,
+                    status=status,
+                    metadata=step.metadata,
+                    error_type=type(exc).__name__,
+                )
+            except Exception as inner:
+                self._warn("end_step", inner)
+            raise
+        else:
+            try:
+                self.end_child(handle, status="ok", metadata=step.metadata)
+            except Exception as exc:
+                self._warn("end_step", exc)
+
+    def finish(self, *, status: str, error_type: str | None = None) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            for handle in self._children:
+                if not handle.ended:
+                    try:
+                        self.end_child(
+                            handle,
+                            status=(
+                                "cancelled"
+                                if status == "cancelled"
+                                else "failed"
+                            ),
+                            metadata={"incomplete": True},
+                            error_type=error_type,
+                        )
+                    except Exception as exc:
+                        self._warn("close_child", exc)
+            if self._root is None:
+                return
+            metadata = dict(self._extra)
+            metadata.update(
+                {
+                    "taskHash": self.task_hash,
+                    "status": status,
+                    "durationMs": round((perf_counter() - self.started) * 1000),
+                    "errorType": error_type,
+                }
+            )
+            if self.failure_stage is not None:
+                metadata["failureStage"] = self.failure_stage
+            level = (
+                "DEFAULT"
+                if status in {"completed", "ok"}
+                else (
+                    "WARNING"
+                    if status in {"cancelled", "retry_scheduled", "degraded"}
+                    else "ERROR"
+                )
+            )
+            self._root.update(
+                metadata=_clean_metadata(metadata),
+                status_message=status if status in _STATUSES else "failed",
+                level=level,
+            )
+            self._root.end()
+        except Exception as exc:
+            self._warn("finish", exc)
+        finally:
+            self._exit()
+
+    @staticmethod
+    def _warn(operation: str, exc: BaseException) -> None:
+        log.warning("Observability %s failed error=%s", operation, type(exc).__name__)
+
+
+def start_worker_task(
+    settings: Any,
+    *,
+    document_id: str,
+    attempt_key: str,
+) -> _WorkerTelemetry | None:
+    """Start one independent worker Trace for a claimed ingestion attempt."""
+    try:
+        _controller.ensure_configured(settings)
+        if not _controller.enabled:
+            return None
+        client = _controller.client
+        trace_id = client.create_trace_id(
+            seed=f"growagent-rag-attempt:{attempt_key}"
+        )
+        return _WorkerTelemetry(
+            client,
+            trace_id=trace_id,
+            task_hash=opaque_task(str(document_id)),
+        )
+    except Exception as exc:
+        log.warning(
+            "Observability worker task start failed; continuing error=%s",
+            type(exc).__name__,
+        )
+        return None
+
+
+def finish_worker_task(
+    telemetry: Any,
+    *,
+    status: str,
+    error_type: str | None = None,
+) -> None:
+    try:
+        if telemetry is not None:
+            telemetry.finish(status=status, error_type=error_type)
+    except Exception as exc:
+        log.warning(
+            "Observability worker task finish failed error=%s", type(exc).__name__
+        )
+
+
+def shutdown_sync(timeout: float = 5.0) -> None:
+    """Bounded flush/shutdown for standalone worker processes."""
+    client = _controller.detach()
+    if client is None:
+        return
+    done = threading.Event()
+
+    def worker() -> None:
+        try:
+            _shutdown_blocking(client)
+        finally:
+            done.set()
+
+    thread = threading.Thread(
+        target=worker, name="por-observability-worker-shutdown", daemon=True
+    )
+    thread.start()
+    if not done.wait(max(0.0, timeout)):
+        log.warning(
+            "Observability shutdown timed out after %.1fs; buffered spans may be dropped",
+            timeout,
+        )

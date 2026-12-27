@@ -116,6 +116,7 @@ tests/              后端集成与回归测试
 - 云端 RAG 更新、降级与回滚：[deploy/CLOUD_RAG.md](deploy/CLOUD_RAG.md)
 - 后续优化清单：[docs/V1_1_OPTIMIZATION_LIST.md](docs/V1_1_OPTIMIZATION_LIST.md)
 - Phase 05.1 可观测性设计与实验报告：[docs/PHASE_05_1_OBSERVABILITY.md](docs/PHASE_05_1_OBSERVABILITY.md)
+- Phase 05.2 业务模块可观测性报告：[docs/PHASE_05_2_OBSERVABILITY.md](docs/PHASE_05_2_OBSERVABILITY.md)
 
 本地完整 RAG 实验需 PostgreSQL、本地 Milvus、BGE-M3 权重与 `DASHSCOPE_API_KEY`，详见开发指南；生产镜像只安装 `cloud` 轻量依赖组，不携带本地推理权重，也不需要宿主机 Node、Python 或外部镜像仓库。
 

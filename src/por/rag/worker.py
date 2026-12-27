@@ -7,10 +7,14 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from time import perf_counter
 from uuid import uuid4
 
 from sqlalchemy import text
 
+from por import observability
 from por.config import Settings
 from por.data_platform.documents import DocumentConflict, KnowledgeDocuments
 from por.rag.heartbeat import HEARTBEAT_MAX_AGE as HEARTBEAT_MAX_AGE
@@ -25,6 +29,36 @@ from por.rag.heartbeat import heartbeat_healthy as heartbeat_healthy
 log = logging.getLogger(__name__)
 DUE = """SELECT document_id FROM por_app.rag_jobs WHERE version=:version AND due<=now()
        ORDER BY due,document_id LIMIT 1"""
+
+
+class _NullStep:
+    stage = None
+
+    def set(self, **fields):
+        return None
+
+
+@contextmanager
+def _worker_step(telemetry, name, metadata=None):
+    if telemetry is None:
+        yield _NullStep()
+        return
+    with telemetry.step(name, metadata) as step:
+        yield step
+
+
+def _round_ms(seconds: float) -> int:
+    return max(0, round(seconds * 1000))
+
+
+def _page_count(parsed: dict) -> int | None:
+    pages = []
+    for segment in parsed.get("segments") or []:
+        locator = segment.get("locator") or {}
+        page = locator.get("page")
+        if isinstance(page, int) and not isinstance(page, bool) and page > 0:
+            pages.append(page)
+    return max(pages) if pages else None
 
 
 def _record_upload(library, job, file_id):
@@ -159,7 +193,7 @@ def claim(library):
         return dict(job)
 
 
-def encode(job, library, chunks):
+def encode(job, library, chunks, metrics=None):
     import numpy as np
 
     from por.rag.embedding import embedder
@@ -171,8 +205,14 @@ def encode(job, library, chunks):
     count = len(cached) // (s.rag_dimension * 4)
     model = embedder(s)
     size = s.rag_embedding_batch_size
+    embed_seconds = 0.0
+    checkpoint_seconds = 0.0
+    batches = 0
     for i in range(count, len(texts), size):
+        batch_started = perf_counter()
         cached += model.encode_documents(texts[i : i + size]).tobytes()
+        embed_seconds += perf_counter() - batch_started
+        checkpoint_started = perf_counter()
         with library.engine.begin() as db:
             if not db.execute(
                 text("""UPDATE por_app.rag_jobs SET vectors=:vectors,digest=:digest
@@ -180,10 +220,19 @@ def encode(job, library, chunks):
                 {**job, "vectors": cached, "digest": digest},
             ).rowcount:
                 raise DocumentConflict("Cancelled")
+        checkpoint_seconds += perf_counter() - checkpoint_started
+        batches += 1
+    if metrics is not None:
+        metrics.update(
+            embedding_batches=batches,
+            cached_chunks=count,
+            embedding_ms=round(embed_seconds * 1000, 3),
+            checkpoint_ms=round(checkpoint_seconds * 1000, 3),
+        )
     return np.frombuffer(cached, dtype=np.float32).reshape(len(texts), s.rag_dimension)
 
 
-def process(library, job):
+def process(library, job, telemetry=None):
     from por.rag.chunking import chunk_document
     from por.rag.milvus import index
     from por.rag.parsing import parse_document, sha256_file
@@ -192,25 +241,35 @@ def process(library, job):
     owner, doc = job["user_id"], job["document_id"]
     idx = index(s)
     if job["action"] == "delete":
-        idx.delete_document(owner, doc)
-        with library.engine.begin() as db:
-            db.execute(
-                text(
-                    "DELETE FROM por_app.rag_jobs WHERE document_id=:document_id AND generation=:generation"
-                ),
-                job,
-            )
+        with _worker_step(telemetry, "rag.delete"):
+            idx.delete_document(owner, doc)
+            with library.engine.begin() as db:
+                db.execute(
+                    text(
+                        "DELETE FROM por_app.rag_jobs WHERE document_id=:document_id AND generation=:generation"
+                    ),
+                    job,
+                )
         return
     row = library.get(owner, doc)
     path = library.user_storage_path(owner) / row["storage_path"]
-    if (
-        path.is_symlink()
-        or path.parent != library.user_storage_path(owner)
-        or path.stat().st_size > s.rag_max_bytes
-    ):
-        raise ValueError("Invalid original")
-    if sha256_file(path) != row["sha256"]:
-        raise ValueError("Original checksum mismatch")
+    try:
+        if (
+            path.is_symlink()
+            or path.parent != library.user_storage_path(owner)
+            or path.stat().st_size > s.rag_max_bytes
+        ):
+            raise ValueError("Invalid original")
+        if sha256_file(path) != row["sha256"]:
+            raise ValueError("Original checksum mismatch")
+    except Exception:
+        if telemetry is not None and telemetry.failure_stage is None:
+            telemetry.failure_stage = "input_validation"
+        raise
+    file_type = row.get("file_type") or "unknown"
+    file_size = row.get("file_size")
+    if telemetry is not None:
+        telemetry.set(fileType=file_type, fileSizeBytes=file_size)
 
     def remember(task):
         with library.engine.begin() as db:
@@ -229,29 +288,111 @@ def process(library, job):
             return
         _record_cleanup(library, job, file_id, error)
 
-    parsed = parse_document(
-        path,
-        row["file_type"],
-        s,
-        parse_id=job["parse_id"],
-        file_id=job.get("file_id"),
-        on_submit=remember,
-        on_upload=remember_upload,
-        on_cleanup=remember_cleanup,
-    )
-    parsed["document_id"] = doc
-    chunks = chunk_document(parsed, s)
-    if not chunks:
-        raise ValueError("Empty chunks")
-    idx.ensure_collection()
-    vectors = encode(job, library, chunks)
-    # A delete always leaves a durable tombstone. PG refuses publication if
-    # the generation was replaced, including during the final remote RPC.
-    job["indexed"] = True
-    idx.upsert_document(owner, doc, row["file_type"], chunks, vectors)
-    library.save_processed(
-        owner, doc, parsed["text"], chunks, generation=job["generation"]
-    )
+    route_metrics = {} if telemetry is not None else None
+    parse_started = perf_counter()
+    with _worker_step(
+        telemetry, "rag.parse", {"fileType": file_type, "fileSizeBytes": file_size}
+    ) as step:
+        parsed = parse_document(
+            path,
+            file_type,
+            s,
+            parse_id=job["parse_id"],
+            file_id=job.get("file_id"),
+            on_submit=remember,
+            on_upload=remember_upload,
+            on_cleanup=remember_cleanup,
+            metrics=route_metrics,
+        )
+        parsed["document_id"] = doc
+        route = route_metrics or {}
+        parse_fields = {
+            "parseMethod": parsed.get("method"),
+            "parseRoute": route.get("parse_route", "local"),
+            "parsexReason": route.get("parsex_reason", "none"),
+            "parsexPolls": route.get("parsex_polls", 0),
+            "parsexPollMs": _round_ms((route.get("parsex_poll_ms") or 0) / 1000),
+            "segmentCount": len(parsed.get("segments") or []),
+            "pageCount": _page_count(parsed),
+        }
+        step.set(**parse_fields)
+    parse_ms = _round_ms(perf_counter() - parse_started)
+    if telemetry is not None:
+        telemetry.set(parseMs=parse_ms, **parse_fields)
+
+    chunk_started = perf_counter()
+    with _worker_step(telemetry, "rag.chunk") as step:
+        chunks = chunk_document(parsed, s)
+        if not chunks:
+            raise ValueError("Empty chunks")
+        step.set(chunkCount=len(chunks))
+    chunk_ms = _round_ms(perf_counter() - chunk_started)
+    if telemetry is not None:
+        telemetry.set(chunkCount=len(chunks), chunkMs=chunk_ms)
+
+    collection_started = perf_counter()
+    with _worker_step(telemetry, "rag.collection"):
+        idx.ensure_collection()
+    collection_ms = _round_ms(perf_counter() - collection_started)
+    if telemetry is not None:
+        telemetry.set(ensureCollectionMs=collection_ms)
+
+    embed_metrics = {} if telemetry is not None else None
+    embed_started = perf_counter()
+    with _worker_step(telemetry, "rag.embed", {"chunkCount": len(chunks)}) as step:
+        vectors = encode(job, library, chunks, metrics=embed_metrics)
+        em = embed_metrics or {}
+        step.set(
+            embeddingBatches=em.get("embedding_batches", 0),
+            cachedChunks=em.get("cached_chunks", 0),
+            embeddingMs=_round_ms((em.get("embedding_ms") or 0) / 1000),
+            checkpointMs=_round_ms((em.get("checkpoint_ms") or 0) / 1000),
+        )
+    embed_ms = _round_ms(perf_counter() - embed_started)
+    if telemetry is not None:
+        em = embed_metrics or {}
+        telemetry.set(
+            embedMs=embed_ms,
+            embeddingBatches=em.get("embedding_batches", 0),
+            cachedChunks=em.get("cached_chunks", 0),
+            checkpointMs=_round_ms((em.get("checkpoint_ms") or 0) / 1000),
+        )
+
+    index_started = perf_counter()
+    with _worker_step(telemetry, "rag.index", {"chunkCount": len(chunks)}) as step:
+        # A delete always leaves a durable tombstone. PG refuses publication if
+        # the generation was replaced, including during the final remote RPC.
+        job["indexed"] = True
+        idx.upsert_document(owner, doc, file_type, chunks, vectors)
+        step.set(chunkCount=len(chunks))
+    index_ms = _round_ms(perf_counter() - index_started)
+    if telemetry is not None:
+        telemetry.set(indexMs=index_ms, upsertMs=index_ms)
+
+    save_started = perf_counter()
+    with _worker_step(telemetry, "rag.save", {"chunkCount": len(chunks)}) as step:
+        status = library.save_processed(
+            owner, doc, parsed["text"], chunks, generation=job["generation"]
+        )
+        step.set(chunkCount=len(chunks))
+    save_ms = _round_ms(perf_counter() - save_started)
+    if telemetry is not None:
+        telemetry.set(pgSaveMs=save_ms)
+        created = row.get("created_at")
+        indexed = status.get("indexed_at") if isinstance(status, dict) else None
+        if isinstance(created, datetime) and isinstance(indexed, datetime):
+            try:
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                if indexed.tzinfo is None:
+                    indexed = indexed.replace(tzinfo=timezone.utc)
+                telemetry.set(
+                    uploadToReadyMs=max(
+                        0, round((indexed - created).total_seconds() * 1000)
+                    )
+                )
+            except (TypeError, ValueError):
+                pass
     log.info("Indexed %s: %d chunks", doc, len(chunks))
 
 
@@ -291,20 +432,22 @@ def fail(library, job, error):
               WHERE document_id=:document_id AND generation=:generation"""),
                 {**job, "delay": 5 * 2 ** job["attempts"]},
             )
-            return
+            return "retry_scheduled"
         if job["action"] == "delete":
-            db.execute(
+            changed = db.execute(
                 text("""UPDATE por_app.rag_jobs SET due='infinity'
               WHERE document_id=:document_id AND generation=:generation"""),
                 job,
-            )
+            ).rowcount
             log.error("Cleanup exhausted; use retry-cleanup")
-        elif db.execute(
+            return "failed" if changed else "cancelled"
+        changed = db.execute(
             text("""UPDATE por_app.rag_jobs SET action='delete',attempts=0,
                 due=now(),digest=null,vectors=null,parse_id=null,file_id=null
                 WHERE document_id=:document_id AND generation=:generation"""),
             job,
-        ).rowcount:
+        ).rowcount
+        if changed:
             if not (job.get("indexed") or job.get("vectors")):
                 db.execute(
                     text("""DELETE FROM por_app.rag_jobs WHERE document_id=:document_id
@@ -316,6 +459,7 @@ def fail(library, job, error):
               processing_error=:error,updated_at=now() WHERE document_id=:document_id"""),
                 {**job, "error": message[:500]},
             )
+    return "failed" if changed else "cancelled"
 
 
 def once(library):
@@ -331,15 +475,55 @@ def once(library):
             sweep_temp_files(library)
         except Exception:
             log.warning("ParseX temporary file sweep failed", exc_info=False)
+        claim_started = perf_counter()
         job = claim(library)
+        claim_ms = _round_ms(perf_counter() - claim_started)
         if not job:
             return False
+        telemetry = observability.start_worker_task(
+            library.settings,
+            document_id=job["document_id"],
+            attempt_key=f"{job['document_id']}:{job.get('generation')}",
+        )
+        outcome = "failed"
+        error_type = None
+        process_started = perf_counter()
         try:
-            if job["attempts"] > library.settings.rag_retries + 1:
-                raise TimeoutError()
-            process(library, job)
-        except Exception as exc:
-            fail(library, job, exc)
+            if telemetry is not None:
+                attempts = job.get("attempts")
+                telemetry.set(
+                    action=job.get("action"),
+                    attemptNumber=attempts if isinstance(attempts, int) else None,
+                    retryCount=(
+                        max(0, attempts - 1) if isinstance(attempts, int) else None
+                    ),
+                    claimMs=claim_ms,
+                )
+                due = job.get("due")
+                if isinstance(due, datetime):
+                    if due.tzinfo is None:
+                        due = due.replace(tzinfo=timezone.utc)
+                    wait = max(
+                        0,
+                        round((datetime.now(timezone.utc) - due).total_seconds() * 1000),
+                    )
+                    telemetry.set(queueWaitMs=wait)
+            try:
+                if job["attempts"] > library.settings.rag_retries + 1:
+                    if telemetry is not None:
+                        telemetry.failure_stage = "attempt_guard"
+                    raise TimeoutError()
+                process(library, job, telemetry=telemetry)
+                outcome = "completed"
+            except Exception as exc:
+                error_type = type(exc).__name__
+                outcome = fail(library, job, exc)
+        finally:
+            if telemetry is not None:
+                telemetry.set(processMs=_round_ms(perf_counter() - process_started))
+            observability.finish_worker_task(
+                telemetry, status=outcome, error_type=error_type
+            )
         return True
 
 
@@ -394,7 +578,12 @@ def main():
     if args.command == "serve":
         serve(lib)
     elif args.command == "once":
-        once(lib)
+        try:
+            once(lib)
+        finally:
+            observability.shutdown_sync(
+                timeout=float(s.observability_shutdown_timeout_seconds)
+            )
     elif args.command == "init":
         from por.rag.milvus import index
 

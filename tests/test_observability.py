@@ -1369,3 +1369,83 @@ def test_integration_langfuse_unreachable_business_continues(obs_service):
         asyncio.run(observability.shutdown(timeout=1.0))
         observability._controller._client = original_client
         observability._controller._enabled = original_client is not None
+
+
+def test_integration_phase052_wiki_deferred_backfill_and_citation_span(
+    obs_service, monkeypatch
+):
+    import por.harness as harness
+
+    client, sid, provider, exporter = obs_service
+
+    def fail_immediate(run_id, entries):
+        raise RuntimeError("SECRET_PERSIST_ERROR")
+
+    monkeypatch.setattr(harness, "write_wiki_changes", fail_immediate)
+    wiki_content = (
+        "---\n"
+        "title: SECRET_WIKI_TITLE\n"
+        "summary: secret summary\n"
+        "tags: [alpha]\n"
+        "---\n\n"
+        "SECRET_WIKI_BODY_MARKER\n"
+    )
+    provider.responses = [
+        '{"route":"learning"}',
+        [
+            (
+                "write_file",
+                {"path": "wiki/SECRET_WIKI_PATH.md", "content": wiki_content},
+            )
+        ],
+        "SECRET_ANSWER_MARKER with bogus citation [KB-3f9a1c2b]",
+    ]
+    response = client.post(
+        "/chat", json=_chat(sid, "save wiki page SECRET_USER_MARKER", False)
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "completed"
+    assert result["answer"].strip() == "SECRET_ANSWER_MARKER with bogus citation"
+    assert result["citations"]["cited"] == []
+    assert result["citations"]["invalid"] == ["kb-3f9a1c2b"]
+
+    spans = _take(exporter)
+    root = _common_tree_checks(spans)
+    assert _meta(root, "status") == "completed"
+    assert _meta(root, "wikiCreates") == 1
+    assert _meta(root, "wikiUpdates") == 0
+    assert _meta(root, "wikiReads") == 0
+    assert _meta(root, "wikiFailures") == 0
+    assert _meta(root, "wikiPersistFailures") == 1
+    assert _meta(root, "wikiDeferredBackfills") == 1
+    assert _meta(root, "wikiAutoSave") is True
+
+    write_span = _named(spans, "tool.write_file")[0]
+    assert _meta(write_span, "wikiOperation") == "create"
+    assert _meta(write_span, "wikiChanged") is True
+    assert _meta(write_span, "wikiVersionUpdated") is True
+    assert _meta(write_span, "wikiIndexUpdated") is True
+    assert _meta(write_span, "wikiPersistOk") is False
+    assert _meta(write_span, "wikiDeferred") is True
+
+    citation = _named(spans, "citation.validate")[0]
+    assert citation.parent.span_id == root.context.span_id
+    assert _meta(citation, "citationEvidenceCount") == 0
+    assert _meta(citation, "citationCandidateCount") == 1
+    assert _meta(citation, "citationValidCount") == 0
+    assert _meta(citation, "citationInvalidCount") == 1
+    assert _meta(citation, "citationRemovedCount") == 1
+    assert _meta(citation, "noAnswer") is False
+    assert _meta(citation, "status") == "ok"
+
+    payload = json.dumps([dict(s.attributes) for s in spans], ensure_ascii=False)
+    for marker in (
+        "SECRET_PERSIST_ERROR",
+        "SECRET_WIKI_TITLE",
+        "SECRET_WIKI_BODY_MARKER",
+        "SECRET_WIKI_PATH",
+        "SECRET_ANSWER_MARKER",
+        "SECRET_USER_MARKER",
+    ):
+        assert marker not in payload

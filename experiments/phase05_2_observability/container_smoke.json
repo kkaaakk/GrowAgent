@@ -1,0 +1,63 @@
+{
+  "image": "growagent:phase05.2-test",
+  "limits": {
+    "api_mib": 512,
+    "worker_mib": 320,
+    "postgres_mib": 256,
+    "host_note": "container-level limits only; full 2C2G host not emulated"
+  },
+  "containers": {
+    "worker": {
+      "memory_limit_mib": 320,
+      "mem_peak_sampled_mib": 136.4,
+      "oom_killed": false,
+      "exit_code": 0,
+      "document_status": "ready",
+      "chunk_count": 1
+    },
+    "grow52-api-off-72575b8f": {
+      "observability": false,
+      "memory_limit_mib": 512,
+      "healthy": true,
+      "http_statuses": [
+        200,
+        200,
+        200
+      ],
+      "business_statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "mem_peak_sampled_mib": 128.8,
+      "oom_killed": false,
+      "exit_code": 0
+    },
+    "grow52-api-on-72575b8f": {
+      "observability": true,
+      "memory_limit_mib": 512,
+      "healthy": true,
+      "http_statuses": [
+        200,
+        200,
+        200
+      ],
+      "business_statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "mem_peak_sampled_mib": 148.2,
+      "oom_killed": false,
+      "exit_code": 0
+    }
+  },
+  "image_size_bytes": 613165701,
+  "sink": {
+    "requests": 2,
+    "bytes": 3205,
+    "spans": 19,
+    "failed": 0
+  },
+  "passed": true
+}

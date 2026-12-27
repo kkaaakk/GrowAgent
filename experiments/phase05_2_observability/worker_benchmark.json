@@ -1,0 +1,41 @@
+{
+  "iterations": 8,
+  "warmup": 2,
+  "service_delay_ms": 4,
+  "groups": {
+    "A_off": {
+      "count": 8,
+      "ok_rate": 1.0,
+      "processing_wall_p50_ms": 2993.203,
+      "processing_wall_p95_ms": 3461.104,
+      "peak_rss_mib_max": 130.62,
+      "peak_rss_mib_p50": 129.95,
+      "observations_per_document": 0,
+      "upload_bytes_per_document": 0,
+      "all_ready": true
+    },
+    "B_base": {
+      "count": 8,
+      "ok_rate": 1.0,
+      "processing_wall_p50_ms": 2869.523,
+      "processing_wall_p95_ms": 2934.81,
+      "peak_rss_mib_max": 130.42,
+      "peak_rss_mib_p50": 129.455,
+      "observations_per_document": 0.0,
+      "upload_bytes_per_document": 0.0,
+      "all_ready": true
+    },
+    "C_new": {
+      "count": 8,
+      "ok_rate": 1.0,
+      "processing_wall_p50_ms": 5275.085,
+      "processing_wall_p95_ms": 5457.798,
+      "peak_rss_mib_max": 154.39,
+      "peak_rss_mib_p50": 152.925,
+      "observations_per_document": 7.0,
+      "upload_bytes_per_document": 1252.25,
+      "all_ready": true
+    }
+  },
+  "all_ok": true
+}

@@ -153,7 +153,9 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 | LANGFUSE_TIMEOUT | 5（秒，1–60）。后台 OTLP 单次批次上报超时；默认导出器外层带失败清理连接池重试（最多 8 次尝试、45s 预算，Cloud 按 span ID 去重），避免卡死隧道直接整批丢弃；业务请求不等待该上报 |
 | OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS | 5。应用关闭时异步、有限时间等待剩余观测数据上报 |
 
-Phase 05.1 采用 Langfuse Python SDK `5.3.0` 与现有 Harness/Budget/RunHooks 的手动旁路埋点，保留 OpenAI Agents SDK `tracing_disabled=True`。上报仅包含白名单运行指标与匿名化会话哈希，不发送用户输入、模型回答、提示词、Memory/Wiki/RAG 原文、工具参数/结果或原始身份；关闭监控或凭据缺失降级时业务不受影响。详情、隐私边界、测试结果与性能对照见 [Phase 05.1 可观测性实验报告](PHASE_05_1_OBSERVABILITY.md)。
+Phase 05.1 采用 Langfuse Python SDK `5.3.0` 与现有 Harness/Budget/RunHooks 的手动旁路埋点，保留 OpenAI Agents SDK `tracing_disabled=True`。Phase 05.2 在同一统一模块中补充 RAG 检索（`rag.search`/`rag.read`）、Worker 文档入库独立 Trace（`rag.task` 及 parse/chunk/collection/embed/index/save 子步骤，按实际任务尝试生成 Trace 并以匿名 `taskHash` 聚合同一文档重试）、上下文压缩（`context.compress`）、Memory 读取/更新/压缩（`memory.read`/`memory.update`/`memory.compress`）、Wiki 工具与 Run 结束补写计数、引用校验（`citation.validate`）以及工具结果外部化统计；工具结果外部化等简单统计合并到已有工具 Observation，不新增数据库或监控服务。Worker 通过相同 `OBSERVABILITY_*` / `LANGFUSE_*` 环境变量显式开启（默认关闭），在独立进程内初始化与有界 flush/shutdown；可通过 `LANGFUSE_TIMEOUT` 调整单次上报超时。
+
+上报仅包含白名单指标与匿名化会话/任务哈希，不发送用户输入、模型回答、提示词、Memory/Wiki/RAG 原文、检索结果、工具参数/结果或原始身份；关闭监控或凭据缺失降级时业务不受影响。详情、隐私边界、测试结果与性能对照见 [Phase 05.1 可观测性实验报告](PHASE_05_1_OBSERVABILITY.md) 与 [Phase 05.2 业务模块可观测性报告](PHASE_05_2_OBSERVABILITY.md)。
 
 应用侧可在启动前把经信任的 `por.plugins.McpServer(name, url, token_env)` 元组赋给 `app.state.mcp_servers`。服务只按该列表发现并向业务 Agent 授权工具。凭据从指定环境变量读取。
 

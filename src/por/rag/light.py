@@ -598,15 +598,21 @@ def _collect(parts, typ, method, s, anomalies=None):
     )
 
 
-def parse_light(path: Path, typ, s, **remote):
+def parse_light(path: Path, typ, s, metrics=None, **remote):
     if path.stat().st_size > s.rag_max_bytes:
         raise ParseError("文件超过云端处理大小限制")
     anomalies = []
+    if metrics is not None:
+        metrics["parse_route"] = "local"
+        metrics["parsex_reason"] = "none"
     try:
         parts = list(_local(path, typ, s, anomalies))
         return _collect(parts, typ, "local_" + typ, s, anomalies)
-    except NeedsLayout:
+    except NeedsLayout as exc:
+        if metrics is not None:
+            metrics["parse_route"] = "parsex"
+            metrics["parsex_reason"] = exc.reason or "needs_layout"
         from por.rag.parsex import layouts
 
-        parts = list(layouts(path, typ, s, **remote))
+        parts = list(layouts(path, typ, s, metrics=metrics, **remote))
         return _collect(parts, typ, "parsex", s, anomalies)

@@ -18,7 +18,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from por import db
+from por import db, observability
 from por.data_platform import evidence
 from por.db import messages, metadata, runs, sessions, wiki_changes
 from por.harness import RunMemory, wiki_change_statement
@@ -101,7 +101,12 @@ class Turn:
         run = self.memory
         pending_wiki = run.pending_wiki_changes()
         if pending_wiki:
-            await self.conn.execute(wiki_change_statement(run.run_id, pending_wiki))
+            observability.record_wiki_backfill(run, len(pending_wiki))
+            try:
+                await self.conn.execute(wiki_change_statement(run.run_id, pending_wiki))
+            except BaseException:
+                observability.record_wiki_persist_failure(run, len(pending_wiki))
+                raise
         values = dict(
             status=status,
             route=self.route,

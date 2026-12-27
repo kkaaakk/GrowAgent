@@ -11,7 +11,7 @@ from agents import RunHooks
 from agents.tool_context import ToolContext
 from sqlalchemy.dialects.postgresql import insert
 
-from por import db
+from por import db, observability
 from por.budget import Budget
 from por.config import Settings
 from por.data_platform import evidence
@@ -142,7 +142,7 @@ class RunMemory:
 
     def record_wiki_change(
         self, path: str, title: str, action: str, version: str | None
-    ) -> None:
+    ) -> bool:
         """Record a successful Wiki tool write. The file is already on disk.
 
         Persistence here is best effort: if the insert fails, the in-memory
@@ -170,7 +170,7 @@ class RunMemory:
             }
             self.wiki_changes.append(item)
         self._wiki_persisted.discard(path)
-        self._persist_wiki_changes([item])
+        return self._persist_wiki_changes([item])
 
     def records(self, refs: list[str]) -> list[EvidenceRecord]:
         with db.engine().connect() as session:
@@ -219,14 +219,49 @@ class Invocation:
             else:
                 self._shown_ranges[ref] = merged
 
-    async def collect(self, items: list[EvidenceRecord]) -> str:
-        await asyncio.to_thread(self.memory.save, items)
+    async def collect(
+        self, items: list[EvidenceRecord], *, tool_call_id: str | None = None
+    ) -> str:
+        run = self.memory
+        tracked = getattr(run, "telemetry", None) is not None
+        original_chars = sum(len(item.text) for item in items)
+        started = perf_counter()
+        try:
+            await asyncio.to_thread(self.memory.save, items)
+        except BaseException:
+            if tracked:
+                observability.note_tool_externalization(
+                    run,
+                    tool_call_id,
+                    externalized=False,
+                    original_chars=original_chars,
+                    first_returned_chars=0,
+                    externalized_chars=0,
+                    save_ms=round((perf_counter() - started) * 1000),
+                    save_failed=True,
+                )
+            raise
         self.grant([item.id for item in items])
         settings = self.memory.settings
         limit = settings.evidence_preview_chars if settings.l1_enabled else None
         pages = [evidence.preview(item, limit) for item in items]
         for page in pages:
             self.show_page(page["id"], page)
+        if tracked:
+            first_returned = sum(len(page["text"]) for page in pages)
+            externalized = any(
+                page["total_chars"] > len(page["text"]) for page in pages
+            )
+            observability.note_tool_externalization(
+                run,
+                tool_call_id,
+                externalized=externalized,
+                original_chars=original_chars,
+                first_returned_chars=first_returned,
+                externalized_chars=max(0, original_chars - first_returned),
+                save_ms=round((perf_counter() - started) * 1000),
+                save_failed=False,
+            )
         return json.dumps(pages, ensure_ascii=False)
 
 

@@ -12,12 +12,12 @@ import re
 from datetime import datetime
 from time import perf_counter
 
-from por import models
+from por import models, observability
 from por.budget import tokens
 from por.config import Settings
 from por.harness import RunMemory
 from por.sessions import visible_history
-from por.workspace import Workspace
+from por.workspace import Busy, VersionConflict, Workspace
 
 log = logging.getLogger(__name__)
 
@@ -120,12 +120,34 @@ class FileMemory:
     async def load(self, run: RunMemory, message: str | None = None) -> dict | None:
         if not run.settings.memory_enabled:
             return None
-        space = self.space(run.settings, run.user_id)
-        snapshot = await asyncio.to_thread(space.memory)
+        handle = observability.memory_read_start(run)
+        try:
+            space = self.space(run.settings, run.user_id)
+            snapshot = await asyncio.to_thread(space.memory)
+        except BaseException as exc:
+            observability.memory_read_end(
+                run,
+                handle,
+                status=(
+                    "cancelled"
+                    if isinstance(exc, asyncio.CancelledError)
+                    else "failed"
+                ),
+                error_type=type(exc).__name__,
+            )
+            raise
+        chars = len(snapshot["profile"]["text"]) + len(snapshot["progress"]["text"])
+        observability.memory_read_end(
+            run,
+            handle,
+            status="ok",
+            chars=chars,
+            has_existing=chars > 0,
+        )
         return dict(
             profile=snapshot["profile"]["text"],
             progress=snapshot["progress"]["text"],
-            chars=len(snapshot["profile"]["text"]) + len(snapshot["progress"]["text"]),
+            chars=chars,
         )
 
     async def update(
@@ -139,86 +161,166 @@ class FileMemory:
         """Maintain memory once after a committed turn. Never truncate silently."""
         if not run.settings.memory_enabled:
             return
+        handle = observability.memory_update_start(run)
         started = perf_counter()
-        settings = run.settings
-        space = self.space(settings, run.user_id)
-        context = visible_history(history)[-6:]
-        before = sum(
-            1 for row in run.budget.receipts if row.get("component") == "memory"
-        )
-        # Serialize same-user maintenance across sessions and processes. The
-        # lock file is best effort on a shared local filesystem.
-        deleted = bool(DELETE.search(message))
-        removed = 0
-        async with space.writing():
-            current = await asyncio.to_thread(space.memory)
-            before_profile = current["profile"]["text"].strip()
-            before_progress = current["progress"]["text"].strip()
-            if deleted:
-                targets = await self._targets(
-                    run, settings, current, message, context
-                )
-                profile, first = _remove(current["profile"]["text"], targets)
-                progress, second = _remove(current["progress"]["text"], targets)
-                removed = first + second
-                if not targets:
-                    log.warning("Memory deletion found no target run=%s", run.run_id)
-            else:
-                profile, progress = await self._generate(
-                    run, settings, current, message, answer, context
-                )
+        outcome = {
+            "status": "failed",
+            "chars_before": None,
+            "chars_after": None,
+            "changed": None,
+            "changed_files": None,
+            "profile_chars": None,
+            "progress_chars": None,
+            "calls": None,
+            "deleted_lines": None,
+            "conflict": False,
+            "error_type": None,
+        }
+        try:
+            settings = run.settings
+            space = self.space(settings, run.user_id)
+            context = visible_history(history)[-6:]
+            before = sum(
+                1 for row in run.budget.receipts if row.get("component") == "memory"
+            )
+            # Serialize same-user maintenance across sessions and processes. The
+            # lock file is best effort on a shared local filesystem.
+            deleted = bool(DELETE.search(message))
+            removed = 0
+            async with space.writing():
+                current = await asyncio.to_thread(space.memory)
+                before_profile = current["profile"]["text"].strip()
+                before_progress = current["progress"]["text"].strip()
+                outcome["chars_before"] = len(before_profile) + len(before_progress)
+                if deleted:
+                    targets = await self._targets(
+                        run, settings, current, message, context
+                    )
+                    profile, first = _remove(current["profile"]["text"], targets)
+                    progress, second = _remove(current["progress"]["text"], targets)
+                    removed = first + second
+                    if not targets:
+                        log.warning("Memory deletion found no target run=%s", run.run_id)
+                else:
+                    profile, progress = await self._generate(
+                        run, settings, current, message, answer, context
+                    )
+                    if len(profile) > settings.memory_profile_chars or len(
+                        progress
+                    ) > settings.memory_progress_chars:
+                        compress_handle = observability.memory_compress_start(run)
+                        compress_before = len(profile) + len(progress)
+                        try:
+                            profile, progress = await self._compress(
+                                run, settings, profile, progress, message
+                            )
+                        except BaseException as exc:
+                            observability.memory_compress_end(
+                                run,
+                                compress_handle,
+                                status=(
+                                    "cancelled"
+                                    if isinstance(exc, asyncio.CancelledError)
+                                    else "failed"
+                                ),
+                                chars_before=compress_before,
+                                error_type=type(exc).__name__,
+                            )
+                            raise
+                        observability.memory_compress_end(
+                            run,
+                            compress_handle,
+                            status="ok",
+                            chars_before=compress_before,
+                            chars_after=len(profile) + len(progress),
+                        )
                 if len(profile) > settings.memory_profile_chars or len(
                     progress
                 ) > settings.memory_progress_chars:
-                    profile, progress = await self._compress(
-                        run, settings, profile, progress, message
+                    raise MemoryLimitError("Memory exceeds the configured length limit.")
+                changed = (
+                    profile.strip() != before_profile
+                    or progress.strip() != before_progress
+                )
+                changed_files = [
+                    name
+                    for name, changed_text, before_text in (
+                        ("profile", profile, before_profile),
+                        ("progress", progress, before_progress),
                     )
-            if len(profile) > settings.memory_profile_chars or len(
-                progress
-            ) > settings.memory_progress_chars:
-                raise MemoryLimitError("Memory exceeds the configured length limit.")
-            changed = (
-                profile.strip() != before_profile
-                or progress.strip() != before_progress
+                    if changed_text.strip() != before_text
+                ]
+                if changed:
+                    if not deleted and not profile.strip() and not progress.strip() and (
+                        current["profile"]["text"].strip()
+                        or current["progress"]["text"].strip()
+                    ):
+                        raise MemoryLimitError("Refusing to erase all memory.")
+                    await asyncio.to_thread(
+                        space.replace_memory,
+                        profile,
+                        progress,
+                        {
+                            "profile": current["profile"]["version"],
+                            "progress": current["progress"]["version"],
+                        },
+                    )
+            calls = (
+                sum(
+                    1
+                    for row in run.budget.receipts
+                    if row.get("component") == "memory"
+                )
+                - before
             )
-            changed_files = [
-                name
-                for name, changed_text, before_text in (
-                    ("profile", profile, before_profile),
-                    ("progress", progress, before_progress),
-                )
-                if changed_text.strip() != before_text
-            ]
-            if changed:
-                if not deleted and not profile.strip() and not progress.strip() and (
-                    current["profile"]["text"].strip()
-                    or current["progress"]["text"].strip()
-                ):
-                    raise MemoryLimitError("Refusing to erase all memory.")
-                await asyncio.to_thread(
-                    space.replace_memory,
-                    profile,
-                    progress,
-                    {
-                        "profile": current["profile"]["version"],
-                        "progress": current["progress"]["version"],
-                    },
-                )
-        calls = (
-            sum(1 for row in run.budget.receipts if row.get("component") == "memory")
-            - before
-        )
-        stats["update"] = {
-            "status": (
-                "deleted" if deleted and changed else "updated" if changed else "unchanged"
-            ),
-            "changed_files": changed_files,
-            "profile_chars": len(profile),
-            "progress_chars": len(progress),
-            "calls": calls,
-            "deleted_lines": removed,
-            "ms": round((perf_counter() - started) * 1000),
-        }
+            stats["update"] = {
+                "status": (
+                    "deleted"
+                    if deleted and changed
+                    else "updated"
+                    if changed
+                    else "unchanged"
+                ),
+                "changed_files": changed_files,
+                "profile_chars": len(profile),
+                "progress_chars": len(progress),
+                "calls": calls,
+                "deleted_lines": removed,
+                "ms": round((perf_counter() - started) * 1000),
+            }
+            outcome.update(
+                status=stats["update"]["status"],
+                chars_after=len(profile) + len(progress),
+                changed=changed,
+                changed_files=len(changed_files),
+                profile_chars=len(profile),
+                progress_chars=len(progress),
+                calls=calls,
+                deleted_lines=removed,
+            )
+        except BaseException as exc:
+            outcome["conflict"] = isinstance(exc, (VersionConflict, Busy))
+            outcome["error_type"] = type(exc).__name__
+            outcome["status"] = (
+                "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
+            )
+            raise
+        finally:
+            observability.memory_update_end(
+                run,
+                handle,
+                status=outcome["status"],
+                chars_before=outcome["chars_before"],
+                chars_after=outcome["chars_after"],
+                changed=outcome["changed"],
+                changed_files=outcome["changed_files"],
+                profile_chars=outcome["profile_chars"],
+                progress_chars=outcome["progress_chars"],
+                calls=outcome["calls"],
+                deleted_lines=outcome["deleted_lines"],
+                conflict=bool(outcome["conflict"]),
+                error_type=outcome["error_type"],
+            )
 
     async def _generate(
         self,

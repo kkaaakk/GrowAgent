@@ -312,9 +312,33 @@ async def answer(turn, client, message, snapshot, tools, wiki_auto_save=True):
                         pass
                 raise
         raw_answer = select_answer(message_entries(result.new_items))
+        citation_handle = observability.citation_start(
+            run, evidence_count=len(run.evidence_ids)
+        )
         if not raw_answer.strip():
+            observability.citation_end(
+                run, citation_handle, status="empty", no_answer=True
+            )
             raise ValueError("No final answer")
-        clean, report = citations.sanitize(raw_answer, run.evidence_ids)
+        try:
+            clean, report = citations.sanitize(raw_answer, run.evidence_ids)
+        except BaseException as exc:
+            observability.citation_end(
+                run,
+                citation_handle,
+                status="failed",
+                error_type=type(exc).__name__,
+            )
+            raise
+        observability.citation_end(
+            run,
+            citation_handle,
+            status="ok",
+            candidate_count=len(report["cited"]) + len(report["invalid"]),
+            valid_count=len(report["cited"]),
+            invalid_count=len(report["invalid"]),
+            removed_count=len(report["invalid"]),
+        )
         run.citation_report = report
         if attempt < 2 and run.retrieval_required and run.knowledge_calls == 0:
             # Deterministic guard: discard an answer produced without any
@@ -414,6 +438,7 @@ async def execute(turn: Turn, message, memory, servers):
             run.wiki_auto_save = preferences["wiki_auto_save"]
             run.wiki_explicit_save = stats["wiki"]["explicit_save"]
             run.wiki_no_save = stats["wiki"]["no_save"]
+            observability.record_wiki_preference(run, preferences["wiki_auto_save"])
             async with mcp_tools(servers) as tools:
                 output = await answer(
                     turn,

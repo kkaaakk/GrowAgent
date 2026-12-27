@@ -13,7 +13,7 @@ from anyio import CancelScope
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from por import citations, models
+from por import citations, models, observability
 from por.agents import (
     WIKI_TOOLS,
     business_agents,
@@ -277,6 +277,10 @@ async def answer(turn, client, message, snapshot, tools, wiki_auto_save=True):
                             if not withhold:
                                 emitted += data.delta
                                 run.emit("delta", text=data.delta)
+                                if data.delta.strip():
+                                    observability.mark_first_response(
+                                        run, "stream_delta"
+                                    )
                     elif (
                         has_text
                         and data.type == "response.completed"
@@ -297,6 +301,7 @@ async def answer(turn, client, message, snapshot, tools, wiki_auto_save=True):
                         else:
                             # A provider can stream a preamble before deciding to call a tool.
                             run.emit("reset")
+                            observability.record_reset(run)
                             emitted = ""
                             has_text = False
                             withhold = False
@@ -325,13 +330,16 @@ async def answer(turn, client, message, snapshot, tools, wiki_auto_save=True):
             if run.events is not None:
                 if emitted:
                     run.emit("reset")
+                    observability.record_reset(run)
                 emitted = ""
             continue
         await reconcile_history(turn, before, clean)
         if run.events is not None and emitted != clean:
             run.emit("reset")
+            observability.record_reset(run)
             if clean:
                 run.emit("delta", text=clean)
+                observability.mark_first_response(run, "final_delta_fallback")
         turn.agent = result.last_agent.name
         return clean
 
@@ -341,11 +349,37 @@ async def execute(turn: Turn, message, memory, servers):
     run.user_message = message
     turn.user_message = message
     stats = {}
+    telemetry = observability.start_run(run)
+    status = "completed"
+    error_type = None
     try:
         async with models.model_client(run.settings) as client:
             history = await turn.session.get_items()
             visible = visible_history(history)
-            turn.route = await classify(client, turn, message, visible[-2:])
+            route_handle = (
+                telemetry.route_start(run.settings.router_model)
+                if telemetry is not None
+                else None
+            )
+            try:
+                turn.route = await classify(client, turn, message, visible[-2:])
+            except BaseException as exc:
+                if telemetry is not None:
+                    telemetry.route_end(
+                        route_handle,
+                        route=None,
+                        failed=True,
+                        error_type=type(exc).__name__,
+                    )
+                raise
+            else:
+                if telemetry is not None:
+                    telemetry.route_end(
+                        route_handle,
+                        route=turn.route,
+                        degraded=bool(run.route_error),
+                        error_type=run.route_error,
+                    )
             run.retrieval_required = needs_personal_evidence(
                 run, message, prior_personal_evidence(visible)
             )
@@ -389,12 +423,16 @@ async def execute(turn: Turn, message, memory, servers):
                     tools,
                     preferences["wiki_auto_save"],
                 )
+        observability.mark_answer_ready(run)
+        if run.events is None:
+            observability.mark_first_response(run, "non_stream_answer")
         turn.citations = run.citation_report or citations.resolve(
             output, run.evidence_ids
         )
         turn.usage = await run.budget.finish()
         turn.usage["memory"] = stats
         result = await turn.save("completed")
+        observability.mark_saved(run)
         if run.settings.memory_enabled:
             try:
                 await memory.update(run, message, output, history, stats)
@@ -417,6 +455,13 @@ async def execute(turn: Turn, message, memory, servers):
                 await turn.conn.commit()
         return dict(**result, answer=output, wiki_updates=run.wiki_changes)
     except BaseException as error:
+        if isinstance(error, asyncio.CancelledError):
+            status = "cancelled"
+        elif isinstance(error, BudgetExceeded):
+            status = "budget_exceeded"
+        else:
+            status = "failed"
+        error_type = type(error).__name__
         if not turn.committed:
             with CancelScope(shield=True):
                 await turn.conn.rollback()
@@ -443,6 +488,16 @@ async def execute(turn: Turn, message, memory, servers):
                 usage=turn.usage,
             ),
         ) from error
+    finally:
+        observability.finish_run(
+            run,
+            telemetry,
+            status=status,
+            error_type=error_type,
+            usage=turn.usage,
+            route=turn.route,
+            agent=turn.agent,
+        )
 
 
 async def frames(turn, task):

@@ -6,7 +6,7 @@ from dataclasses import replace
 from agents import ModelResponse, OpenAIChatCompletionsModel
 from openai import AsyncOpenAI
 
-from por import budget
+from por import budget, observability
 from por.config import ConfigurationError, Settings
 
 _CONNECTIONS = {
@@ -47,6 +47,7 @@ class MeteredChatModel(OpenAIChatCompletionsModel):
         run=None,
     ):
         super().__init__(model=model, openai_client=client)
+        self.model_name = model
         self.shared = shared
         self.component = component
         self.run = run
@@ -73,7 +74,7 @@ class MeteredChatModel(OpenAIChatCompletionsModel):
         return args, kwargs
 
     async def get_response(self, *args, **kwargs) -> ModelResponse:
-        async with self.shared.call(self.component) as usage:
+        async with self.shared.call(self.component, model=self.model_name) as usage:
             args, kwargs = self._forced(args, kwargs)
             response = await super().get_response(*args, **kwargs)
             usage.update(budget.tokens(response.raw_usage))
@@ -81,8 +82,12 @@ class MeteredChatModel(OpenAIChatCompletionsModel):
 
     async def stream_response(self, *args, **kwargs):
         args, kwargs = self._forced(args, kwargs)
-        async with self.shared.call(self.component) as usage:
+        async with self.shared.call(self.component, model=self.model_name) as usage:
             async for event in super().stream_response(*args, **kwargs):
+                if event.type == "response.output_text.delta":
+                    delta = getattr(event, "delta", None)
+                    if isinstance(delta, str) and delta.strip():
+                        observability.mark_generation_first_token()
                 if event.type in (
                     "response.completed",
                     "response.incomplete",

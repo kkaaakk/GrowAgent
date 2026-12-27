@@ -1,6 +1,7 @@
 """GrowAgent API and personal knowledge asset routes."""
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import UUID
@@ -11,7 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import OperationalError
 
-from por import memory_api, wiki_api
+from por import memory_api, observability, wiki_api
 from por.auth import trusted_owner
 from por.chat import Chat, execute, frames
 from por.config import ConfigurationError, Settings
@@ -21,16 +22,35 @@ from por.data_platform.storage import StorageError
 from por.memory import FileMemory
 from por.sessions import Store
 
+log = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app):
     app.state.memory = FileMemory()
     app.state.store = None
+    timeout = 5.0
+    try:
+        settings = Settings.from_env()
+        timeout = float(settings.observability_shutdown_timeout_seconds)
+        # Client construction imports OTel/Langfuse (seconds on cold start); keep off the loop.
+        await asyncio.to_thread(observability.configure, settings)
+    except Exception as exc:
+        observability.disable()
+        log.warning(
+            "Observability configuration skipped error=%s", type(exc).__name__
+        )
     try:
         yield
     finally:
         if app.state.store:
             await app.state.store.engine.dispose()
+        try:
+            await observability.shutdown(timeout=timeout)
+        except Exception as exc:
+            log.warning(
+                "Observability shutdown skipped error=%s", type(exc).__name__
+            )
 
 
 app = FastAPI(title="GrowAgent", lifespan=lifespan)

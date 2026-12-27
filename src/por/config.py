@@ -76,6 +76,8 @@ class Settings(BaseModel):
     rag_reranker_model: str = "BAAI/bge-reranker-v2-m3"
     rag_reranker_path: str = ".tmp/rag_models/bge-reranker-v2-m3"
     wiki_auto_save: bool = True
+    observability_enabled: bool = False
+    observability_shutdown_timeout_seconds: PositiveInt = 5
 
     @property
     def cloud(self) -> bool:
@@ -191,6 +193,10 @@ class Settings(BaseModel):
             rag_reranker_path=os.getenv("POR_RAG_RERANKER_PATH", "").strip()
             or ".tmp/rag_models/bge-reranker-v2-m3",
             wiki_auto_save=flag_env("POR_WIKI_AUTO_SAVE", True),
+            observability_enabled=flag_env("OBSERVABILITY_ENABLED", False),
+            observability_shutdown_timeout_seconds=positive_env(
+                "OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS", 5
+            ),
         )
 
 

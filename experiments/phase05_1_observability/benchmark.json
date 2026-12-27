@@ -1,0 +1,286 @@
+{
+  "environment": {
+    "python": "3.11.9",
+    "platform": "Windows-10-10.0.26300-SP0",
+    "processor_count": 16,
+    "langfuse": "5.3.0",
+    "mock_model_delay_ms": 20,
+    "workload": "stream=True; router + learning tool(list_files) + fixed answer; memory/wiki/tavily/rag off; fresh session per Run",
+    "startup_measurement": "process spawn to GET /health HTTP 200",
+    "idle_memory_measurement": "post-warmup RSS after 1.5s idle",
+    "run_memory_measurement": "peak RSS sampled at ~20ms intervals during measured Run loop (MiB)",
+    "iterations": 32,
+    "warmup": 5,
+    "unreachable_iterations": 16,
+    "run_order": "alternating OFF/ON and ON/OFF per pair (both orders balanced); ON exports to local OTLP HTTP 200 receiver"
+  },
+  "groups": {
+    "off": {
+      "startup_ms": 3988.852,
+      "idle_rss_mib": 156.24,
+      "process_peak_rss_mib": 159.75,
+      "base_url": "http://127.0.0.1:52574",
+      "final_rss_mib": 159.74,
+      "count": 32,
+      "errors": 0,
+      "run_p50_ms": 177.008,
+      "run_p95_ms": 195.628,
+      "first_response_p50_ms": 159.413,
+      "first_response_p95_ms": 178.178,
+      "model_calls_set": [
+        3
+      ],
+      "tool_calls_set": [
+        1
+      ],
+      "search_calls_set": [
+        0
+      ],
+      "total_tokens_set": [
+        36
+      ],
+      "unknown_model_usage_set": [
+        0
+      ],
+      "run_ms_samples": [
+        167.727,
+        178.202,
+        165.833,
+        181.743,
+        183.288,
+        178.028,
+        161.677,
+        165.616,
+        180.139,
+        159.49,
+        194.455,
+        197.061,
+        165.008,
+        287.668,
+        164.754,
+        167.566,
+        165.063,
+        174.421,
+        164.808,
+        178.978,
+        178.92,
+        177.539,
+        179.258,
+        165.531,
+        178.659,
+        180.454,
+        177.604,
+        180.127,
+        166.391,
+        176.478,
+        167.439,
+        175.473
+      ],
+      "first_response_ms_samples": [
+        150.099,
+        160.142,
+        146.998,
+        162.68,
+        159.778,
+        160.746,
+        144.803,
+        147.978,
+        163.655,
+        140.492,
+        176.602,
+        180.104,
+        149.193,
+        269.114,
+        147.779,
+        149.966,
+        148.667,
+        157.67,
+        147.25,
+        161.321,
+        162.05,
+        159.473,
+        161.969,
+        147.958,
+        162.636,
+        162.868,
+        159.354,
+        162.185,
+        148.771,
+        160.394,
+        150.836,
+        159.207
+      ],
+      "sampled_run_peak_rss_mib": 159.75
+    },
+    "on": {
+      "startup_ms": 6973.917,
+      "idle_rss_mib": 181.16,
+      "process_peak_rss_mib": 185.76,
+      "base_url": "http://127.0.0.1:52701",
+      "final_rss_mib": 185.62,
+      "count": 32,
+      "errors": 0,
+      "run_p50_ms": 178.339,
+      "run_p95_ms": 194.765,
+      "first_response_p50_ms": 157.794,
+      "first_response_p95_ms": 176.725,
+      "model_calls_set": [
+        3
+      ],
+      "tool_calls_set": [
+        1
+      ],
+      "search_calls_set": [
+        0
+      ],
+      "total_tokens_set": [
+        36
+      ],
+      "unknown_model_usage_set": [
+        0
+      ],
+      "run_ms_samples": [
+        170.242,
+        178.267,
+        194.833,
+        173.546,
+        172.962,
+        180.116,
+        169.118,
+        178.41,
+        172.062,
+        180.256,
+        178.415,
+        168.41,
+        168.445,
+        179.289,
+        164.147,
+        165.268,
+        194.708,
+        172.473,
+        182.365,
+        180.184,
+        199.208,
+        178.476,
+        194.203,
+        179.991,
+        167.132,
+        164.599,
+        185.764,
+        175.638,
+        178.529,
+        170.068,
+        166.085,
+        179.644
+      ],
+      "first_response_ms_samples": [
+        151.105,
+        158.202,
+        173.28,
+        155.906,
+        155.282,
+        160.743,
+        149.542,
+        160.748,
+        149.79,
+        160.199,
+        161.11,
+        149.478,
+        150.125,
+        161.777,
+        147.362,
+        147.873,
+        176.739,
+        148.131,
+        163.423,
+        162.865,
+        178.445,
+        157.254,
+        176.713,
+        161.694,
+        149.108,
+        147.096,
+        160.899,
+        157.386,
+        161.526,
+        151.099,
+        148.11,
+        159.461
+      ],
+      "sampled_run_peak_rss_mib": 185.62,
+      "otlp_receiver_requests": 5,
+      "otlp_receiver_bytes": 20126
+    },
+    "unreachable": {
+      "startup_ms": 6920.338,
+      "idle_rss_mib": 180.5,
+      "process_peak_rss_mib": 183.14,
+      "base_url": "http://127.0.0.1:61339",
+      "final_rss_mib": 183.13,
+      "count": 16,
+      "errors": 0,
+      "run_p50_ms": 179.478,
+      "run_p95_ms": 196.046,
+      "first_response_p50_ms": 161.248,
+      "first_response_p95_ms": 175.839,
+      "model_calls_set": [
+        3
+      ],
+      "tool_calls_set": [
+        1
+      ],
+      "search_calls_set": [
+        0
+      ],
+      "total_tokens_set": [
+        36
+      ],
+      "unknown_model_usage_set": [
+        0
+      ],
+      "run_ms_samples": [
+        169.811,
+        177.901,
+        180.725,
+        172.932,
+        167.429,
+        195.98,
+        196.245,
+        181.985,
+        195.056,
+        191.701,
+        183.236,
+        185.999,
+        168.354,
+        177.564,
+        167.433,
+        178.23
+      ],
+      "first_response_ms_samples": [
+        151.015,
+        160.491,
+        162.184,
+        155.95,
+        148.741,
+        177.231,
+        175.375,
+        161.289,
+        174.368,
+        172.757,
+        161.207,
+        169.21,
+        147.919,
+        161.048,
+        148.778,
+        161.308
+      ],
+      "business_success_rate": 1.0
+    }
+  },
+  "comparison": {
+    "run_p50_pct": 0.752,
+    "run_p95_pct": -0.441,
+    "first_response_p50_pct": -1.016,
+    "idle_rss_mib_diff": 24.92
+  }
+}

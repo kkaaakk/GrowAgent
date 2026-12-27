@@ -50,37 +50,66 @@ class Budget:
         self.counts = dict(model_calls=0, tool_calls=0, search_calls=0)
         self.settled = 0
         self.closed = False
+        self.observer = None
 
     @asynccontextmanager
-    async def call(self, component: str, *, tool_id: str | None = None, search=False):
+    async def call(
+        self,
+        component: str,
+        *,
+        tool_id: str | None = None,
+        search: bool = False,
+        model: str | None = None,
+    ):
         kind = "model" if tool_id is None else "tool"
         keys = [kind + "_calls"]
         if search:
             keys.append("search_calls")
-        async with self.lock:
-            if self.closed:
-                raise BudgetExceeded("Run closed")
-            limit = self.settings.settled_token_limit
-            if limit and self.settled >= limit:
-                raise BudgetExceeded("settled_token_limit")
-            for key in keys:
-                if self.counts[key] >= getattr(self.settings, "max_" + key):
-                    raise BudgetExceeded(key)
-            for key in keys:
-                self.counts[key] += 1
-            receipt = dict(kind=kind, component=component, status="admitted")
-            if tool_id is not None:
-                receipt.update(call_id=tool_id, search=search)
-            self.receipts.append(receipt)
+        observer = self.observer
+        try:
+            async with self.lock:
+                if self.closed:
+                    raise BudgetExceeded("Run closed")
+                limit = self.settings.settled_token_limit
+                if limit and self.settled >= limit:
+                    raise BudgetExceeded("settled_token_limit")
+                for key in keys:
+                    if self.counts[key] >= getattr(self.settings, "max_" + key):
+                        raise BudgetExceeded(key)
+                for key in keys:
+                    self.counts[key] += 1
+                receipt = dict(
+                    kind=kind, component=component, status="admitted"
+                )
+                if tool_id is not None:
+                    receipt.update(call_id=tool_id, search=search)
+                self.receipts.append(receipt)
+        except BudgetExceeded as exc:
+            if observer is not None and kind == "tool":
+                try:
+                    observer.tool_rejected(tool_id, type(exc).__name__)
+                except Exception:
+                    pass
+            raise
+        if observer is not None and kind == "model":
+            try:
+                observer.model_started(receipt, model=model)
+            except Exception:
+                pass
         start = perf_counter()
         usage = {}
         status = "unconfirmed"
+        error_type = None
         try:
             yield usage
             status = "returned"
         except httpx.HTTPStatusError as exc:
             status = "failed"
+            error_type = type(exc).__name__
             usage["http_status"] = exc.response.status_code
+            raise
+        except BaseException as exc:
+            error_type = type(exc).__name__
             raise
         finally:
             async with self.lock:
@@ -89,22 +118,40 @@ class Budget:
                         usage, status=status, ms=round((perf_counter() - start) * 1000)
                     )
                     self.settled += usage.get("total_tokens", 0)
+            if observer is not None and kind == "model":
+                try:
+                    observer.model_finished(
+                        receipt, usage=usage, status=status, error_type=error_type
+                    )
+                except Exception:
+                    pass
 
     @asynccontextmanager
-    async def auxiliary(self, component: str):
+    async def auxiliary(self, component: str, *, model: str | None = None):
         """Meter a system call made after the user-facing Run has settled."""
         receipt = dict(kind="model", component=component, status="admitted")
         async with self.lock:
             self.receipts.append(receipt)
+        observer = self.observer
+        if observer is not None:
+            try:
+                observer.model_started(receipt, model=model)
+            except Exception:
+                pass
         start = perf_counter()
         usage = {}
         status = "unconfirmed"
+        error_type = None
         try:
             yield usage
             status = "returned"
         except httpx.HTTPStatusError as exc:
             status = "failed"
+            error_type = type(exc).__name__
             usage["http_status"] = exc.response.status_code
+            raise
+        except BaseException as exc:
+            error_type = type(exc).__name__
             raise
         finally:
             async with self.lock:
@@ -112,6 +159,13 @@ class Budget:
                     usage, status=status, ms=round((perf_counter() - start) * 1000)
                 )
                 self.settled += usage.get("total_tokens", 0)
+            if observer is not None:
+                try:
+                    observer.model_finished(
+                        receipt, usage=usage, status=status, error_type=error_type
+                    )
+                except Exception:
+                    pass
 
     async def finish(self) -> dict:
         async with self.lock:

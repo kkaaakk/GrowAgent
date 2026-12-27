@@ -147,6 +147,12 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 | POR_MAX_MODEL_CALLS · POR_MAX_TOOL_CALLS · POR_MAX_SEARCH_CALLS | 32 · 16 · 8 |
 | POR_TOKEN_LIMIT | 默认不设已结算 Token 阈值 |
 | POR_ENABLE_TAVILY · POR_L1_ENABLED · POR_EVIDENCE_PREVIEW_CHARS | false · true · 360 |
+| OBSERVABILITY_ENABLED | false。关闭时不导入 Langfuse SDK、不创建客户端，业务无观测开销 |
+| LANGFUSE_PUBLIC_KEY · LANGFUSE_SECRET_KEY · LANGFUSE_BASE_URL | Langfuse Cloud 凭据与区域地址；仅在显式开启监控时使用，禁止提交真实密钥 |
+| LANGFUSE_TRACING_ENVIRONMENT | development。Langfuse 环境标签 |
+| OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS | 5。应用关闭时异步、有限时间等待剩余观测数据上报 |
+
+Phase 05.1 采用 Langfuse Python SDK `5.3.0` 与现有 Harness/Budget/RunHooks 的手动旁路埋点，保留 OpenAI Agents SDK `tracing_disabled=True`。上报仅包含白名单运行指标与匿名化会话哈希，不发送用户输入、模型回答、提示词、Memory/Wiki/RAG 原文、工具参数/结果或原始身份；关闭监控或凭据缺失降级时业务不受影响。详情、隐私边界、测试结果与性能对照见 [Phase 05.1 可观测性实验报告](PHASE_05_1_OBSERVABILITY.md)。
 
 应用侧可在启动前把经信任的 `por.plugins.McpServer(name, url, token_env)` 元组赋给 `app.state.mcp_servers`。服务只按该列表发现并向业务 Agent 授权工具。凭据从指定环境变量读取。
 

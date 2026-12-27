@@ -301,7 +301,9 @@ class FileMemory:
         payload: str,
         system: str = SYSTEM,
     ) -> str:
-        async with run.budget.auxiliary("memory") as usage:
+        async with run.budget.auxiliary(
+            "memory", model=settings.memory_model
+        ) as usage:
             async with models.model_client(settings) as client:
                 response = await client.chat.completions.create(
                     model=settings.memory_model,

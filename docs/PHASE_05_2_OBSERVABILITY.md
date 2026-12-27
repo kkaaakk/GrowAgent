@@ -23,7 +23,7 @@
 
 - 仓库：`kkaaakk/GrowAgent`；基线 `origin/main` = `f0609e5d0780549170148acb0e6e7a3753d8d09f`（Phase 05.1 PR #19 合并提交；其被合并 head 为已验证的 `cd00a75`，`git diff cd00a75 f0609e5` 为空）。
 - 开发分支：`codex/phase-05.2-business-observability`（基于合并后的最新 `origin/main`）。
-- 实现提交：本阶段单次功能提交（含源码、测试、脚本、实验数据与本报告）；最终 HEAD SHA 记录于 Draft PR #20 与交付说明。未合并本 PR。
+- 实现提交：`fb9938b2f795d633a15d49ea018cf0bf65714e4e`（源码、测试、脚本与脱敏实验数据）；本报告为其后的文档提交，最终 HEAD SHA 记录于 Draft PR #20 与交付说明。未合并本 PR。
 - 实验隔离：真实服务验收使用独立本机 PostgreSQL 容器（`127.0.0.1:55433`）、临时数据库 `grow_verify52_*`、临时工作区与**专用 Zilliz 集合** `ga_v4_verify52_*`（结束后删除）；拒绝非本机数据库与生产集合名。未读取/写入生产库、生产 `.env` 或生产服务器。所有脱敏实验数据位于 `experiments/phase05_2_observability/`。
 
 ## 2. 源码审计结果与设计调整

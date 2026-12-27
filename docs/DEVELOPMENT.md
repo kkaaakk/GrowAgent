@@ -150,6 +150,7 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 | OBSERVABILITY_ENABLED | false。关闭时不导入 Langfuse SDK、不创建客户端，业务无观测开销 |
 | LANGFUSE_PUBLIC_KEY · LANGFUSE_SECRET_KEY · LANGFUSE_BASE_URL | Langfuse Cloud 凭据与区域地址；仅在显式开启监控时使用，禁止提交真实密钥 |
 | LANGFUSE_TRACING_ENVIRONMENT | development。Langfuse 环境标签 |
+| LANGFUSE_TIMEOUT | 5（秒，1–60）。后台 OTLP 单次批次上报超时；默认导出器外层带失败清理连接池重试（最多 8 次尝试、45s 预算，Cloud 按 span ID 去重），避免卡死隧道直接整批丢弃；业务请求不等待该上报 |
 | OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS | 5。应用关闭时异步、有限时间等待剩余观测数据上报 |
 
 Phase 05.1 采用 Langfuse Python SDK `5.3.0` 与现有 Harness/Budget/RunHooks 的手动旁路埋点，保留 OpenAI Agents SDK `tracing_disabled=True`。上报仅包含白名单运行指标与匿名化会话哈希，不发送用户输入、模型回答、提示词、Memory/Wiki/RAG 原文、工具参数/结果或原始身份；关闭监控或凭据缺失降级时业务不受影响。详情、隐私边界、测试结果与性能对照见 [Phase 05.1 可观测性实验报告](PHASE_05_1_OBSERVABILITY.md)。

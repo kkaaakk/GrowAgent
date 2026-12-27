@@ -23,7 +23,7 @@ import threading
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from time import perf_counter
+from time import perf_counter, sleep
 from typing import Any
 from uuid import UUID
 
@@ -259,6 +259,120 @@ def _should_export_span(span: Any) -> bool:
     return scope is not None and scope.name == _LANGFUSE_SCOPE
 
 
+class _RetryingSpanExporter:
+    """Export wrapper that retries failed batches on fresh HTTP connections.
+
+    OTel BatchSpanProcessor permanently drops a batch once export() returns
+    FAILURE. OTel 1.46's OTLP HTTP client uses `timeout` as a total budget for
+    its internal retries, so one stalled TCP tunnel consumes the whole budget
+    and fails without any fresh-connection retry. Retrying here before returning
+    FAILURE lets BatchSpanProcessor keep the batch until a healthy tunnel sends
+    it. Pool cleanup forces a new connection on the next attempt. Langfuse Cloud
+    v4 deduplicates identical span IDs on readback (verified on Cloud 4.105.0).
+    All calls execute on OTel background threads, never on the request path.
+    """
+
+    def __init__(
+        self,
+        inner: Any,
+        *,
+        max_attempts: int = 8,
+        retry_budget_seconds: float = 45.0,
+    ) -> None:
+        self._inner = inner
+        self._max_attempts = max(1, int(max_attempts))
+        self._retry_budget_seconds = max(1.0, float(retry_budget_seconds))
+
+    def export(self, spans: Any) -> Any:
+        from opentelemetry.sdk.trace.export import SpanExportResult
+
+        started = perf_counter()
+        last_result = SpanExportResult.FAILURE
+        for attempt in range(self._max_attempts):
+            try:
+                result = self._inner.export(spans)
+                if result is not None:
+                    last_result = result
+                if result == SpanExportResult.SUCCESS:
+                    return result
+            except Exception as exc:
+                last_result = SpanExportResult.FAILURE
+                log.warning(
+                    "Observability export attempt raised error=%s",
+                    type(exc).__name__,
+                )
+            elapsed = perf_counter() - started
+            remaining = self._retry_budget_seconds - elapsed
+            if attempt + 1 >= self._max_attempts or remaining <= 0.5:
+                break
+            self._clear_transport_pools()
+            backoff = min(0.3 * (attempt + 1), 1.5, max(0.0, remaining - 0.2))
+            if backoff > 0:
+                sleep(backoff)
+        return last_result
+
+    def _clear_transport_pools(self) -> None:
+        try:
+            node = self._inner
+            seen: set[int] = set()
+            transport = None
+            for _ in range(6):
+                if node is None or id(node) in seen:
+                    return
+                seen.add(id(node))
+                candidate = getattr(getattr(node, "_client", None), "_transport", None)
+                if candidate is not None:
+                    transport = candidate
+                    break
+                node = getattr(node, "_exporter", None)
+            if transport is None:
+                return
+            sess = getattr(transport, "_session", None)
+            if sess is not None and hasattr(sess, "close"):
+                sess.close()
+            pool = getattr(transport, "_pool", None)
+            if pool is not None and hasattr(pool, "clear"):
+                pool.clear()
+            for mgr in (getattr(transport, "_proxy_managers", None) or {}).values():
+                if hasattr(mgr, "clear"):
+                    mgr.clear()
+        except Exception:
+            pass
+
+    def shutdown(self, timeout_millis: int | None = None) -> None:
+        # Accept timeout_millis so BatchProcessor's signature check calls us;
+        # inner LangfuseTransformingSpanExporter.shutdown takes no arguments.
+        self._inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        fn = getattr(self._inner, "force_flush", None)
+        if callable(fn):
+            try:
+                return bool(fn(timeout_millis=timeout_millis))
+            except TypeError:
+                return bool(fn())
+        return True
+
+
+def _wrap_batch_exporters(provider: Any) -> None:
+    """Install _RetryingSpanExporter around the SDK's default OTLP exporter."""
+    try:
+        active = getattr(provider, "_active_span_processor", None)
+        for sp in getattr(active, "_span_processors", ()) or ():
+            batch_proc = getattr(sp, "_batch_processor", None)
+            if batch_proc is None:
+                continue
+            exporter = getattr(batch_proc, "_exporter", None)
+            if exporter is None or isinstance(exporter, _RetryingSpanExporter):
+                continue
+            batch_proc._exporter = _RetryingSpanExporter(exporter)
+    except Exception as exc:
+        log.warning(
+            "Observability export retry wrapper skipped error=%s",
+            type(exc).__name__,
+        )
+
+
 def _build_client(
     *,
     public_key: str,
@@ -271,6 +385,7 @@ def _build_client(
     from langfuse import Langfuse
     from opentelemetry.sdk.trace import TracerProvider
 
+    provider = TracerProvider()
     kwargs: dict[str, Any] = dict(
         public_key=public_key,
         secret_key=secret_key,
@@ -284,13 +399,18 @@ def _build_client(
         mask=_mask_data,
         mask_otel_spans=_mask_otel_spans,
         should_export_span=_should_export_span,
-        tracer_provider=TracerProvider(),
+        tracer_provider=provider,
     )
     if base_url:
         kwargs["base_url"] = base_url
     if span_exporter is not None:
         kwargs["span_exporter"] = span_exporter
-    return Langfuse(**kwargs)
+    client = Langfuse(**kwargs)
+    if span_exporter is None:
+        # Only wrap the default real OTLP exporter; custom test exporters are
+        # already invoked directly and deterministically.
+        _wrap_batch_exporters(provider)
+    return client
 
 
 class _Controller:
@@ -334,6 +454,9 @@ class _Controller:
             environment = (
                 os.getenv("LANGFUSE_TRACING_ENVIRONMENT", "").strip() or "development"
             )
+            # Per-attempt OTLP timeout (seconds). Default 5s paired with
+            # _RetryingSpanExporter: a stalled tunnel fails fast and retries on a
+            # fresh connection rather than stalling longer before dropping a batch.
             timeout = _integer_env("LANGFUSE_TIMEOUT", 5, 1, 60)
             key = (public_key, secret_key, base_url or "", environment, str(timeout))
             if self._configured and self._key == key and self._enabled:
@@ -630,7 +753,9 @@ class _RunTelemetry:
     def _level_for(status: str) -> str:
         if status in {"ok", "completed", "handoff"}:
             return "DEFAULT"
-        if status in {"unknown", "rejected", "degraded"}:
+        if status in {"unknown", "rejected", "degraded", "cancelled"}:
+            # User/client cancellation is intentional, not an application error;
+            # keep it aligned with root trace cancel level (WARNING).
             return "WARNING"
         return "ERROR"
 
@@ -1080,18 +1205,21 @@ class _RunTelemetry:
                     continue
                 if status == "cancelled":
                     mapped = "cancelled"
+                    err = None
                 elif status == "budget_exceeded":
-                    mapped = "rejected"
+                    # Budget-rejected tools were already closed and removed from
+                    # _open_tools by tool_rejected. Any handle still open here was
+                    # ADMITTED and got interrupted by Run termination; labelling it
+                    # "rejected" would contradict root metadata.toolCalls.
+                    mapped = "cancelled"
+                    err = error_type or "BudgetExceeded"
                 else:
                     mapped = "failed"
+                    err = error_type or "IncompleteTool"
                 self._end_span(
                     handle,
                     status=mapped,
-                    error_type=(
-                        None
-                        if mapped == "cancelled"
-                        else (error_type or "IncompleteTool")
-                    ),
+                    error_type=err,
                     extra={"incomplete": True},
                 )
             except Exception as exc:

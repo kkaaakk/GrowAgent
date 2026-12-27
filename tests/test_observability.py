@@ -311,6 +311,168 @@ def test_budget_rejection_and_unfinished_tool(monkeypatch, exporter):
     assert _meta(root, "status") == "failed"
 
 
+def test_budget_exceeded_interrupted_tool_not_rejected_and_cancel_level(
+    monkeypatch, exporter
+):
+    settings = _enable(monkeypatch, exporter, max_tool_calls=1)
+    run = _fake_run(settings)
+
+    async def scenario():
+        telemetry = observability.start_run(run)
+        telemetry.agent_started("learning")
+        # Model run budget (kind=model) receipt is separate from tool budget.
+        async with run.budget.call("list_files", tool_id="call_admitted_inflight"):
+            telemetry.tool_started("learning", "list_files", "call_admitted_inflight")
+            # Parallel second tool is started by SDK hook, then rejected by budget.
+            telemetry.tool_started("learning", "list_files", "call_rejected")
+            try:
+                async with run.budget.call("list_files", tool_id="call_rejected"):
+                    pytest.fail("second tool must exceed budget")
+            except BudgetExceeded:
+                # In real chat.py execute(), BudgetExceeded aborts the Run and enters
+                # finally -> finish_run(status="budget_exceeded") while the admitted
+                # tool span has not received on_tool_end yet (tool spans close via hook).
+                pass
+        usage = await run.budget.finish()
+        observability.finish_run(
+            run,
+            telemetry,
+            status="budget_exceeded",
+            error_type="BudgetExceeded",
+            usage=usage,
+            route="learning",
+            agent="learning",
+        )
+
+    asyncio.run(scenario())
+    spans = _take(exporter)
+    by_call = {
+        _meta(s, "callId"): s
+        for s in spans
+        if s.attributes.get("langfuse.observation.type") == "tool"
+    }
+    assert _meta(by_call["call_rejected"], "status") == "rejected"
+    assert _meta(by_call["call_rejected"], "errorType") == "BudgetExceeded"
+    assert by_call["call_rejected"].attributes["langfuse.observation.level"] == "WARNING"
+    inflight = by_call["call_admitted_inflight"]
+    assert _meta(inflight, "status") == "cancelled"
+    assert _meta(inflight, "incomplete") is True
+    assert _meta(inflight, "errorType") == "BudgetExceeded"
+    assert inflight.attributes["langfuse.observation.level"] == "WARNING"
+    root = _root(spans)
+    assert _meta(root, "toolCalls") == 1
+    assert _meta(root, "status") == "budget_exceeded"
+    rejected_spans = [
+        s
+        for s in spans
+        if s.attributes.get("langfuse.observation.type") == "tool"
+        and _meta(s, "status") == "rejected"
+    ]
+    assert len(rejected_spans) == 1
+
+    # Cancelled generation & agent also use WARNING level (consistent with root).
+    run2 = _fake_run(settings)
+    telemetry2 = observability.start_run(run2)
+    telemetry2.agent_started("learning")
+    receipt = {"kind": "model", "component": "learning", "status": "admitted"}
+    telemetry2.model_started(receipt, model="qwen-plus")
+    telemetry2.model_finished(
+        receipt,
+        usage={},
+        status="unconfirmed",
+        error_type="CancelledError",
+    )
+    u2 = asyncio.run(run2.budget.finish())
+    observability.finish_run(
+        run2,
+        telemetry2,
+        status="cancelled",
+        error_type="CancelledError",
+        usage=u2,
+    )
+    spans2 = _take(exporter)
+    gen = _named(spans2, "llm.learning")[0]
+    assert _meta(gen, "status") == "cancelled"
+    assert gen.attributes["langfuse.observation.level"] == "WARNING"
+    agent = _named(spans2, "agent.learning")[0]
+    assert _meta(agent, "status") == "cancelled"
+    assert agent.attributes["langfuse.observation.level"] == "WARNING"
+
+
+def test_retrying_span_exporter_recovers_without_premature_drop():
+    import time
+
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    class FakeSession:
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+
+    class FakeTransport:
+        def __init__(self):
+            self._session = FakeSession()
+
+    class FakeOTLP:
+        def __init__(self):
+            self._client = type("C", (), {"_transport": FakeTransport()})()
+
+    class FakeInner:
+        def __init__(self, outcomes):
+            self.outcomes = list(outcomes)
+            self.calls = 0
+            self.otlp = FakeOTLP()
+            self._exporter = self.otlp
+            self.shutdown_args = []
+            self.flush_calls = []
+
+        def export(self, spans):
+            self.calls += 1
+            outcome = self.outcomes.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        def shutdown(self):
+            self.shutdown_args.append("shutdown")
+
+        def force_flush(self, timeout_millis=30000):
+            self.flush_calls.append(timeout_millis)
+            return True
+
+    inner = FakeInner(
+        [SpanExportResult.FAILURE, RuntimeError("boom"), SpanExportResult.SUCCESS]
+    )
+    wrapper = observability._RetryingSpanExporter(
+        inner, max_attempts=3, retry_budget_seconds=10
+    )
+    assert wrapper.export([object()]) == SpanExportResult.SUCCESS
+    assert inner.calls == 3
+    assert inner.otlp._client._transport._session.closed == 2
+
+    inner_ok = FakeInner([SpanExportResult.SUCCESS])
+    wrapper_ok = observability._RetryingSpanExporter(inner_ok)
+    assert wrapper_ok.export([1]) == SpanExportResult.SUCCESS
+    assert inner_ok.calls == 1
+    assert inner_ok.otlp._client._transport._session.closed == 0
+
+    inner_bad = FakeInner([SpanExportResult.FAILURE] * 5)
+    wrapper_bad = observability._RetryingSpanExporter(
+        inner_bad, max_attempts=3, retry_budget_seconds=10
+    )
+    t0 = time.perf_counter()
+    assert wrapper_bad.export([1]) == SpanExportResult.FAILURE
+    assert inner_bad.calls == 3
+    assert (time.perf_counter() - t0) < 3.0
+
+    wrapper.shutdown(timeout_millis=1000)
+    assert inner.shutdown_args == ["shutdown"]
+    assert wrapper.force_flush(timeout_millis=123) is True
+    assert inner.flush_calls == [123]
+
+
 def test_parallel_agents_tools_and_concurrent_run_isolation(monkeypatch, exporter):
     settings = _enable(monkeypatch, exporter)
 

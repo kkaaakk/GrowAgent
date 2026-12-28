@@ -3,6 +3,9 @@
 import argparse
 import hashlib
 import logging
+import os
+import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -527,31 +530,177 @@ def once(library):
         return True
 
 
+def _run_task_child(library, collector, stop: threading.Event) -> None:
+    """Run one isolated task child while streaming metadata to the supervisor.
+
+    The child never imports Langfuse: it emits sanitised JSON lines on stdout,
+    the long-lived supervisor owns the single SDK client and builds real spans
+    from child-reported stage durations.  Non-telemetry stdout is forwarded.
+    """
+    cmd = [sys.executable, "-m", "por.rag.worker", "once"]
+    env = os.environ.copy()
+    session = None
+    if collector is not None:
+        env[observability.WORKER_STREAM_ENV] = "1"
+        session = collector.session()
+    elif bool(getattr(library.settings, "observability_enabled", False)):
+        # Supervisor decided observability could not start; stop each child
+        # from re-attempting SDK import/initialisation on the hot path.
+        env[observability.WORKER_OBS_DISABLED_ENV] = "1"
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+    )
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def reader() -> None:
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+        except Exception:
+            pass
+        finally:
+            lines.put(None)
+
+    threading.Thread(
+        target=reader, name="worker-child-stdout", daemon=True
+    ).start()
+    timeout = float(library.settings.rag_task_timeout)
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    stopped = False
+    saw_eof = False
+
+    def handle_line(line: str) -> None:
+        if session is not None and session.feed_line(line):
+            return
+        if line:
+            try:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            except Exception:
+                pass
+
+    try:
+        while True:
+            if stop.is_set():
+                stopped = True
+                proc.kill()
+                break
+            if timed_out is False and time.monotonic() >= deadline:
+                timed_out = True
+                proc.kill()
+            try:
+                line = lines.get(timeout=0.05)
+            except queue.Empty:
+                if saw_eof and proc.poll() is not None:
+                    break
+                if timed_out and proc.poll() is not None:
+                    break
+                continue
+            if line is None:
+                saw_eof = True
+                if proc.poll() is not None:
+                    break
+                continue
+            handle_line(line)
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        # Drain anything the reader already buffered.
+        drain_deadline = time.monotonic() + 1.0
+        while time.monotonic() < drain_deadline:
+            try:
+                line = lines.get(timeout=0.05)
+            except queue.Empty:
+                if saw_eof:
+                    break
+                continue
+            if line is None:
+                saw_eof = True
+                break
+            handle_line(line)
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+        if session is not None:
+            if stopped:
+                session.close(status="cancelled", error_type="WorkerStopping")
+            elif timed_out:
+                session.close(status="failed", error_type="TimeoutExpired")
+            else:
+                # If the child finished without its own finish event (crash or
+                # kill), close whatever spans were already opened as incomplete.
+                session.close(status="failed", error_type="WorkerProcessExited")
+    if stopped:
+        return
+    if timed_out:
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd)
+
+
 def serve(library):
     # Drop all PDF, chunker and SDK allocations after each document. The small
     # supervisor bounds native-code hangs and survives a child failure.
+    stop = threading.Event()
+
+    def request_stop(_signum, _frame):
+        stop.set()
+
+    try:
+        signal.signal(signal.SIGTERM, request_stop)
+        signal.signal(signal.SIGINT, request_stop)
+    except (ValueError, OSError):
+        pass
     heartbeat = heartbeat_path()
     write_heartbeat(heartbeat)
     threading.Thread(
         target=heartbeat_loop, args=(heartbeat,), daemon=True, name="worker-heartbeat"
     ).start()
-    while True:
-        try:
-            sweep_temp_files(library)
-        except Exception:
-            log.warning("ParseX temporary file sweep failed", exc_info=False)
-        try:
-            with library.engine.connect() as db:
-                due = db.scalar(text(DUE), {"version": library.cloud_version})
-            if due:
-                subprocess.run(
-                    [sys.executable, "-m", "por.rag.worker", "once"],
-                    check=True,
-                    timeout=library.settings.rag_task_timeout,
-                )
-        except Exception as exc:
-            log.error("Worker interrupted (%s)", type(exc).__name__)
-        time.sleep(3)
+    # One persistent observability client lives in this supervisor only; each
+    # task child emits lightweight metadata events and remains SDK-free.
+    collector = observability.start_worker_collector(library.settings)
+    try:
+        while not stop.is_set():
+            try:
+                sweep_temp_files(library)
+            except Exception:
+                log.warning("ParseX temporary file sweep failed", exc_info=False)
+            try:
+                with library.engine.connect() as db:
+                    due = db.scalar(text(DUE), {"version": library.cloud_version})
+                if due:
+                    _run_task_child(library, collector, stop)
+            except Exception as exc:
+                log.error("Worker interrupted (%s)", type(exc).__name__)
+            stop.wait(3.0)
+    finally:
+        observability.shutdown_sync(
+            timeout=float(library.settings.observability_shutdown_timeout_seconds)
+        )
 
 
 def main():

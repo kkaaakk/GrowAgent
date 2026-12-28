@@ -1,0 +1,404 @@
+{
+  "image": "growagent:phase05.3-test",
+  "compose_file": "deploy/compose.yaml",
+  "project": "grow53_560f8d42",
+  "limits_expected": {
+    "api_mib": 512,
+    "worker_mib": 448,
+    "worker_cpus": 0.8,
+    "postgres_mib": 256
+  },
+  "soak_seconds": 900,
+  "stages": {
+    "startup": {
+      "healthy": true,
+      "inspect": {
+        "worker": {
+          "running": true,
+          "oom_killed": false,
+          "exit_code": 0,
+          "restart_count": 0,
+          "health": "healthy",
+          "memory_limit_bytes": 469762048,
+          "nano_cpus": 800000000
+        },
+        "api": {
+          "running": true,
+          "oom_killed": false,
+          "exit_code": 0,
+          "restart_count": 0,
+          "health": "healthy",
+          "memory_limit_bytes": 536870912,
+          "nano_cpus": 0
+        },
+        "db": {
+          "running": true,
+          "oom_killed": false,
+          "exit_code": 0,
+          "restart_count": 0,
+          "health": "healthy",
+          "memory_limit_bytes": 268435456,
+          "nano_cpus": 0
+        }
+      },
+      "limits_match": true
+    },
+    "worker_heartbeat": {
+      "exit_code": 0,
+      "stdout": "ok"
+    },
+    "chat_baseline": [
+      {
+        "ok": true,
+        "http_status": 200,
+        "events": 13,
+        "has_answer": true,
+        "elapsed_ms": 9552.2,
+        "usage_total_tokens": 2984
+      },
+      {
+        "ok": true,
+        "http_status": 200,
+        "events": 14,
+        "has_answer": true,
+        "elapsed_ms": 2902.8,
+        "usage_total_tokens": 2993
+      }
+    ],
+    "ingest_healthy": {
+      "ok": true,
+      "status": "ready",
+      "document_id": "821f6d04da8841898e7f5e062b1313ea",
+      "elapsed_ms": 21335.9,
+      "upload_to_ready_ms": 21335.9
+    },
+    "sink_after_healthy": {
+      "mode": "ok",
+      "requests": 7,
+      "bytes": 7488,
+      "spans": 25,
+      "failed": 0
+    },
+    "outage_503": {
+      "ingest": {
+        "ok": true,
+        "status": "ready",
+        "document_id": "f67748dd106f44998a08db2169e54a2f",
+        "elapsed_ms": 21185.2,
+        "upload_to_ready_ms": 21185.2
+      },
+      "chat": {
+        "ok": true,
+        "http_status": 200,
+        "events": 13,
+        "has_answer": true,
+        "elapsed_ms": 6096.9,
+        "usage_total_tokens": 2987
+      },
+      "spans_delta": 0
+    },
+    "recovery": {
+      "ingest": {
+        "ok": true,
+        "status": "ready",
+        "document_id": "b801646e01c7441bae0df4efa90f8378",
+        "elapsed_ms": 21182.7,
+        "upload_to_ready_ms": 21182.7
+      },
+      "spans_delta_after_recovery": 16
+    },
+    "soak": {
+      "duration_seconds": 905.6,
+      "chats": 15,
+      "documents": 8,
+      "memory_samples": {
+        "api": {
+          "count": 59,
+          "min_mib": 163.2,
+          "max_mib": 179.6,
+          "last_mib": 166.5
+        },
+        "worker": {
+          "count": 59,
+          "min_mib": 74.62,
+          "max_mib": 75.87,
+          "last_mib": 74.97
+        },
+        "db": {
+          "count": 59,
+          "min_mib": 34.3,
+          "max_mib": 35.76,
+          "last_mib": 35.01
+        }
+      }
+    },
+    "during_run_inspect": {
+      "worker": {
+        "running": true,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "healthy",
+        "memory_limit_bytes": 469762048,
+        "nano_cpus": 800000000
+      },
+      "api": {
+        "running": true,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "healthy",
+        "memory_limit_bytes": 536870912,
+        "nano_cpus": 0
+      },
+      "db": {
+        "running": true,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "healthy",
+        "memory_limit_bytes": 268435456,
+        "nano_cpus": 0
+      }
+    },
+    "stalled_shutdown": {
+      "ingest": {
+        "ok": true,
+        "status": "ready",
+        "document_id": "837ffeab34764dfa97fc0efdf4543b5c",
+        "elapsed_ms": 20195.4,
+        "upload_to_ready_ms": 20195.4
+      },
+      "compose_stop_returncode": 0,
+      "stop_elapsed_seconds": 9.96
+    },
+    "final_inspect": {
+      "worker": {
+        "running": false,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "unhealthy",
+        "memory_limit_bytes": 469762048,
+        "nano_cpus": 800000000
+      },
+      "api": {
+        "running": false,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "unhealthy",
+        "memory_limit_bytes": 536870912,
+        "nano_cpus": 0
+      },
+      "db": {
+        "running": false,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "unhealthy",
+        "memory_limit_bytes": 268435456,
+        "nano_cpus": 0
+      }
+    }
+  },
+  "local_note": "Local Docker Desktop container limits only; not a 2C2G host acceptance.",
+  "compose_config_ok": true,
+  "compose_up_returncode": 0,
+  "containers": {
+    "worker": "grow53_560f8d42-worker-1",
+    "api": "grow53_560f8d42-api-1",
+    "db": "grow53_560f8d42-db-1"
+  },
+  "soak_chats": [
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 13,
+      "has_answer": true,
+      "elapsed_ms": 9909.3,
+      "usage_total_tokens": 2984
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 10818.1,
+      "usage_total_tokens": 3043
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 9856.3,
+      "usage_total_tokens": 3044
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 9743.4,
+      "usage_total_tokens": 3043
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 9826.9,
+      "usage_total_tokens": 3043
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 9891.7,
+      "usage_total_tokens": 3043
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 9907.2,
+      "usage_total_tokens": 3043
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 10143.7,
+      "usage_total_tokens": 3043
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 9742.7,
+      "usage_total_tokens": 3043
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 26,
+      "has_answer": true,
+      "elapsed_ms": 9978.3,
+      "usage_total_tokens": 3082
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 9783.8,
+      "usage_total_tokens": 3046
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 10067.0,
+      "usage_total_tokens": 3043
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 9835.0,
+      "usage_total_tokens": 3042
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 10012.5,
+      "usage_total_tokens": 3046
+    },
+    {
+      "ok": true,
+      "http_status": 200,
+      "events": 17,
+      "has_answer": true,
+      "elapsed_ms": 10269.5,
+      "usage_total_tokens": 3043
+    }
+  ],
+  "soak_docs": [
+    {
+      "ok": true,
+      "status": "ready",
+      "document_id": "5934f61dff7048dbbbf2dd3356467b9f",
+      "elapsed_ms": 22219.8,
+      "upload_to_ready_ms": 22219.8
+    },
+    {
+      "ok": true,
+      "status": "ready",
+      "document_id": "71f29c9c2235430abaeabdb884c1147f",
+      "elapsed_ms": 20165.9,
+      "upload_to_ready_ms": 20165.9
+    },
+    {
+      "ok": true,
+      "status": "ready",
+      "document_id": "f812986669f844edbc7fe743c65c03e6",
+      "elapsed_ms": 20197.0,
+      "upload_to_ready_ms": 20197.0
+    },
+    {
+      "ok": true,
+      "status": "ready",
+      "document_id": "0b1edfb588fe4838b39a16da469b3f98",
+      "elapsed_ms": 20172.6,
+      "upload_to_ready_ms": 20172.7
+    },
+    {
+      "ok": true,
+      "status": "ready",
+      "document_id": "e949d36067c34946ba2df4ce6b766bf9",
+      "elapsed_ms": 21177.4,
+      "upload_to_ready_ms": 21177.5
+    },
+    {
+      "ok": true,
+      "status": "ready",
+      "document_id": "2e115969047543fb92acf2ee192a68f4",
+      "elapsed_ms": 20166.5,
+      "upload_to_ready_ms": 20166.5
+    },
+    {
+      "ok": true,
+      "status": "ready",
+      "document_id": "f3c4708c9fb3439b9113cd7231a70441",
+      "elapsed_ms": 21167.7,
+      "upload_to_ready_ms": 21167.7
+    },
+    {
+      "ok": true,
+      "status": "ready",
+      "document_id": "e134bfa3fcb94dd69963c7bfd988d5b3",
+      "elapsed_ms": 19170.5,
+      "upload_to_ready_ms": 19170.6
+    }
+  ],
+  "passed": true,
+  "cleanup": {
+    "collection_dropped": true,
+    "compose_down": true
+  },
+  "sink": {
+    "requests": 69,
+    "bytes": 73407,
+    "spans": 232,
+    "failed": 0
+  }
+}

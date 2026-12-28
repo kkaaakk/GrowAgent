@@ -19,12 +19,13 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from time import perf_counter, sleep
+from time import perf_counter
 from typing import Any
 from uuid import UUID
 
@@ -589,118 +590,50 @@ def _should_export_span(span: Any) -> bool:
     return scope is not None and scope.name == _LANGFUSE_SCOPE
 
 
-class _RetryingSpanExporter:
-    """Export wrapper that retries failed batches on fresh HTTP connections.
+class _RateLimitFilter(logging.Filter):
+    """Suppress repeated obs/OTLP export warnings without hiding the first one."""
 
-    OTel BatchSpanProcessor permanently drops a batch once export() returns
-    FAILURE. OTel 1.46's OTLP HTTP client uses `timeout` as a total budget for
-    its internal retries, so one stalled TCP tunnel consumes the whole budget
-    and fails without any fresh-connection retry. Retrying here before returning
-    FAILURE lets BatchSpanProcessor keep the batch until a healthy tunnel sends
-    it. Pool cleanup forces a new connection on the next attempt. Langfuse Cloud
-    v4 deduplicates identical span IDs on readback (verified on Cloud 4.105.0).
-    All calls execute on OTel background threads, never on the request path.
-    """
+    def __init__(self, interval: float = 30.0) -> None:
+        super().__init__()
+        self._interval = max(1.0, interval)
+        self._lock = threading.Lock()
+        self._last: dict[tuple[str, int, str], float] = {}
+        self._suppressed: dict[tuple[str, int, str], int] = {}
 
-    def __init__(
-        self,
-        inner: Any,
-        *,
-        max_attempts: int = 8,
-        retry_budget_seconds: float = 45.0,
-    ) -> None:
-        self._inner = inner
-        self._max_attempts = max(1, int(max_attempts))
-        self._retry_budget_seconds = max(1.0, float(retry_budget_seconds))
-
-    def export(self, spans: Any) -> Any:
-        from opentelemetry.sdk.trace.export import SpanExportResult
-
-        started = perf_counter()
-        last_result = SpanExportResult.FAILURE
-        for attempt in range(self._max_attempts):
-            try:
-                result = self._inner.export(spans)
-                if result is not None:
-                    last_result = result
-                if result == SpanExportResult.SUCCESS:
-                    return result
-            except Exception as exc:
-                last_result = SpanExportResult.FAILURE
-                log.warning(
-                    "Observability export attempt raised error=%s",
-                    type(exc).__name__,
-                )
-            elapsed = perf_counter() - started
-            remaining = self._retry_budget_seconds - elapsed
-            if attempt + 1 >= self._max_attempts or remaining <= 0.5:
-                break
-            self._clear_transport_pools()
-            backoff = min(0.3 * (attempt + 1), 1.5, max(0.0, remaining - 0.2))
-            if backoff > 0:
-                sleep(backoff)
-        return last_result
-
-    def _clear_transport_pools(self) -> None:
-        try:
-            node = self._inner
-            seen: set[int] = set()
-            transport = None
-            for _ in range(6):
-                if node is None or id(node) in seen:
-                    return
-                seen.add(id(node))
-                candidate = getattr(getattr(node, "_client", None), "_transport", None)
-                if candidate is not None:
-                    transport = candidate
-                    break
-                node = getattr(node, "_exporter", None)
-            if transport is None:
-                return
-            sess = getattr(transport, "_session", None)
-            if sess is not None and hasattr(sess, "close"):
-                sess.close()
-            pool = getattr(transport, "_pool", None)
-            if pool is not None and hasattr(pool, "clear"):
-                pool.clear()
-            for mgr in (getattr(transport, "_proxy_managers", None) or {}).values():
-                if hasattr(mgr, "clear"):
-                    mgr.clear()
-        except Exception:
-            pass
-
-    def shutdown(self, timeout_millis: int | None = None) -> None:
-        # Accept timeout_millis so BatchProcessor's signature check calls us;
-        # inner LangfuseTransformingSpanExporter.shutdown takes no arguments.
-        self._inner.shutdown()
-
-    def force_flush(self, timeout_millis: int = 30000) -> bool:
-        fn = getattr(self._inner, "force_flush", None)
-        if callable(fn):
-            try:
-                return bool(fn(timeout_millis=timeout_millis))
-            except TypeError:
-                return bool(fn())
-        return True
+    def filter(self, record: logging.LogRecord) -> bool:
+        key = (record.name, record.levelno, str(record.msg))
+        now = perf_counter()
+        with self._lock:
+            last = self._last.get(key)
+            if last is None or now - last >= self._interval:
+                self._last[key] = now
+                suppressed = self._suppressed.pop(key, 0)
+                if suppressed:
+                    record.msg = f"{record.msg} (suppressed {suppressed} similar messages)"
+                return True
+            self._suppressed[key] = self._suppressed.get(key, 0) + 1
+            return False
 
 
-def _wrap_batch_exporters(provider: Any) -> None:
-    """Install _RetryingSpanExporter around the SDK's default OTLP exporter."""
-    try:
-        active = getattr(provider, "_active_span_processor", None)
-        for sp in getattr(active, "_span_processors", ()) or ():
-            batch_proc = getattr(sp, "_batch_processor", None)
-            if batch_proc is None:
-                continue
-            exporter = getattr(batch_proc, "_exporter", None)
-            if exporter is None or isinstance(exporter, _RetryingSpanExporter):
-                continue
-            batch_proc._exporter = _RetryingSpanExporter(exporter)
-    except Exception as exc:
-        log.warning(
-            "Observability export retry wrapper skipped error=%s",
-            type(exc).__name__,
-        )
+_rate_limit_installed = False
+
+
+def _install_log_rate_limit() -> None:
+    global _rate_limit_installed
+    if _rate_limit_installed:
+        return
+    _rate_limit_installed = True
+    rate_filter = _RateLimitFilter(30.0)
+    for name in (
+        "por.observability",
+        "langfuse",
+        "opentelemetry.exporter.otlp",
+        "opentelemetry.sdk.trace.export",
+        "opentelemetry.sdk._shared_internal",
+    ):
+        target = logging.getLogger(name)
+        if not any(isinstance(f, _RateLimitFilter) for f in target.filters):
+            target.addFilter(rate_filter)
 
 
 def _build_client(
@@ -712,6 +645,14 @@ def _build_client(
     timeout: int,
     span_exporter: Any | None = None,
 ) -> Any:
+    """Build the official Langfuse client without touching SDK internals.
+
+    The SDK's OTel 1.46 OTLP exporter applies ``timeout`` as a total budget for
+    its own bounded retries (connection errors + 429/502/503/504), while the
+    BatchSpanProcessor owns a bounded queue (default 2048) and drops incoming
+    spans when full.  That is the isolation contract we rely on: business
+    threads only enqueue locally, never wait for the network.
+    """
     from langfuse import Langfuse
     from opentelemetry.sdk.trace import TracerProvider
 
@@ -735,12 +676,7 @@ def _build_client(
         kwargs["base_url"] = base_url
     if span_exporter is not None:
         kwargs["span_exporter"] = span_exporter
-    client = Langfuse(**kwargs)
-    if span_exporter is None:
-        # Only wrap the default real OTLP exporter; custom test exporters are
-        # already invoked directly and deterministically.
-        _wrap_batch_exporters(provider)
-    return client
+    return Langfuse(**kwargs)
 
 
 class _Controller:
@@ -784,10 +720,11 @@ class _Controller:
             environment = (
                 os.getenv("LANGFUSE_TRACING_ENVIRONMENT", "").strip() or "development"
             )
-            # Per-attempt OTLP timeout (seconds). Default 5s paired with
-            # _RetryingSpanExporter: a stalled tunnel fails fast and retries on a
-            # fresh connection rather than stalling longer before dropping a batch.
+            # Total export budget per batch in seconds (connect/read/retry bound
+            # inside the official OTel OTLP HTTP client). Never blocks business
+            # threads; failed batches are dropped after this finite budget.
             timeout = _integer_env("LANGFUSE_TIMEOUT", 5, 1, 60)
+            _install_log_rate_limit()
             key = (public_key, secret_key, base_url or "", environment, str(timeout))
             if self._configured and self._key == key and self._enabled:
                 return True
@@ -839,21 +776,44 @@ class _Controller:
 
     @staticmethod
     def _retire(client: Any) -> None:
-        try:
-            client.shutdown()
-        except Exception as exc:
-            log.warning(
-                "Observability client cleanup failed error=%s", type(exc).__name__
-            )
+        def run() -> None:
+            try:
+                if hasattr(client, "shutdown"):
+                    client.shutdown()
+                elif hasattr(client, "flush"):
+                    client.flush()
+            except Exception as exc:
+                log.warning(
+                    "Observability client cleanup failed error=%s",
+                    type(exc).__name__,
+                )
 
-    def flush(self) -> None:
+        threading.Thread(
+            target=run, name="por-observability-retire", daemon=True
+        ).start()
+
+    def flush(self, timeout: float = 5.0) -> None:
         client = self._client
         if client is None:
             return
-        try:
-            client.flush()
-        except Exception as exc:
-            log.warning("Observability flush failed error=%s", type(exc).__name__)
+        done = threading.Event()
+
+        def run() -> None:
+            try:
+                client.flush()
+            except Exception as exc:
+                log.warning("Observability flush failed error=%s", type(exc).__name__)
+            finally:
+                done.set()
+
+        threading.Thread(
+            target=run, name="por-observability-flush", daemon=True
+        ).start()
+        if not done.wait(max(0.0, timeout)):
+            log.warning(
+                "Observability flush timed out after %.1fs; buffered spans may be dropped",
+                timeout,
+            )
 
     def detach(self) -> Any | None:
         with self._lock:
@@ -907,9 +867,9 @@ def is_enabled() -> bool:
     return _controller.enabled
 
 
-def flush() -> None:
-    """Test/CLI helper; never called on the request path."""
-    _controller.flush()
+def flush(timeout: float = 5.0) -> None:
+    """Bounded test/CLI helper; never called on the request path."""
+    _controller.flush(timeout=timeout)
 
 
 def reset() -> None:
@@ -918,13 +878,19 @@ def reset() -> None:
 
 
 def _shutdown_blocking(client: Any) -> None:
+    """Use Langfuse's own shutdown (it unregisters atexit then flushes once).
+
+    Running this inside a daemon thread with a bounded wait guarantees the
+    interpreter/event loop never hangs on a stalled OTLP gateway: the client
+    marks itself shut down and unregisters its atexit handler before flushing.
+    """
     try:
-        client.flush()
-    finally:
-        try:
+        if hasattr(client, "shutdown"):
             client.shutdown()
-        except Exception:
-            pass
+        elif hasattr(client, "flush"):
+            client.flush()
+    except Exception:
+        pass
 
 
 async def shutdown(timeout: float = 5.0) -> None:
@@ -2575,6 +2541,7 @@ class _WorkerTelemetry:
         status: str,
         metadata: dict | None = None,
         error_type: str | None = None,
+        latency_ms: int | None = None,
     ) -> None:
         if handle is None or handle.ended:
             return
@@ -2582,7 +2549,10 @@ class _WorkerTelemetry:
         merged = dict(handle.base)
         merged.update(metadata or {})
         merged["status"] = status
-        merged["latencyMs"] = round((perf_counter() - handle.started) * 1000)
+        if isinstance(latency_ms, int) and not isinstance(latency_ms, bool) and latency_ms >= 0:
+            merged["latencyMs"] = min(latency_ms, 10**12)
+        else:
+            merged["latencyMs"] = round((perf_counter() - handle.started) * 1000)
         if error_type:
             merged["errorType"] = error_type
         handle.span.update(
@@ -2630,7 +2600,14 @@ class _WorkerTelemetry:
             except Exception as exc:
                 self._warn("end_step", exc)
 
-    def finish(self, *, status: str, error_type: str | None = None) -> None:
+    def finish(
+        self,
+        *,
+        status: str,
+        error_type: str | None = None,
+        duration_ms: int | None = None,
+        failure_stage: str | None = None,
+    ) -> None:
         if self._closed:
             return
         self._closed = True
@@ -2652,17 +2629,30 @@ class _WorkerTelemetry:
                         self._warn("close_child", exc)
             if self._root is None:
                 return
+            if (
+                isinstance(duration_ms, int)
+                and not isinstance(duration_ms, bool)
+                and duration_ms >= 0
+            ):
+                duration = min(duration_ms, 10**12)
+            else:
+                duration = round((perf_counter() - self.started) * 1000)
             metadata = dict(self._extra)
             metadata.update(
                 {
                     "taskHash": self.task_hash,
                     "status": status,
-                    "durationMs": round((perf_counter() - self.started) * 1000),
+                    "durationMs": duration,
                     "errorType": error_type,
                 }
             )
-            if self.failure_stage is not None:
-                metadata["failureStage"] = self.failure_stage
+            stage = (
+                failure_stage
+                if failure_stage in _FAILURE_STAGES
+                else self.failure_stage
+            )
+            if stage is not None:
+                metadata["failureStage"] = stage
             level = (
                 "DEFAULT"
                 if status in {"completed", "ok"}
@@ -2688,13 +2678,133 @@ class _WorkerTelemetry:
         log.warning("Observability %s failed error=%s", operation, type(exc).__name__)
 
 
+_WORKER_STREAM_ENV = "POR_WORKER_STREAM_TELEMETRY"
+WORKER_STREAM_ENV = _WORKER_STREAM_ENV
+_WORKER_OBS_DISABLED_ENV = "POR_WORKER_OBSERVABILITY_DISABLED"
+WORKER_OBS_DISABLED_ENV = _WORKER_OBS_DISABLED_ENV
+_TELEMETRY_PREFIX = "@@POR_TELEMETRY@@"
+_WORKER_STAGE_NAMES = frozenset(
+    {"rag.parse", "rag.chunk", "rag.collection", "rag.embed", "rag.index", "rag.save", "rag.delete"}
+)
+_TRACE_ID_HEX = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _emit_worker_event(payload: dict[str, Any]) -> None:
+    """Write one sanitised telemetry event line; never raises into worker code."""
+    try:
+        event = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        sys.stdout.write(f"{_TELEMETRY_PREFIX}{event}\n")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
+def _worker_stream_enabled() -> bool:
+    return os.getenv(_WORKER_STREAM_ENV, "").strip() == "1"
+
+
+class _ChildWorkerTelemetry:
+    """Child-process collector: emits bounded metadata events, imports no SDK.
+
+    The supervisor process owns the Langfuse client and turns these events into
+    spans.  This keeps the per-task subprocess leak-free (parser memory still
+    released on exit) without paying Langfuse import/client init each task.
+    """
+
+    def __init__(self, *, trace_id: str, task_hash: str) -> None:
+        self.trace_id = trace_id
+        self.task_hash = task_hash
+        self.started = perf_counter()
+        self.failure_stage: str | None = None
+        self._closed = False
+        _emit_worker_event(
+            {
+                "event": "root_start",
+                "trace_id": trace_id,
+                "task_hash": task_hash,
+            }
+        )
+
+    def set(self, **fields: Any) -> None:
+        cleaned = _clean_metadata({k: v for k, v in fields.items() if v is not None})
+        if cleaned:
+            _emit_worker_event({"event": "set", "fields": cleaned})
+
+    def increment(self, key: str, delta: int = 1) -> None:
+        if key in _ALLOWED_METADATA_KEYS and key in _INT_METADATA_KEYS:
+            _emit_worker_event({"event": "increment", "key": key, "delta": int(delta)})
+
+    @contextmanager
+    def step(self, name: str, metadata: dict | None = None):
+        stage = _WORKER_STEP_STAGES.get(name, "finalize")
+        step = _WorkerStep(stage=stage)
+        started = perf_counter()
+        _emit_worker_event(
+            {
+                "event": "stage_start",
+                "name": name,
+                "metadata": _clean_metadata(metadata or {}),
+            }
+        )
+        try:
+            yield step
+        except BaseException as exc:
+            if self.failure_stage is None:
+                self.failure_stage = stage
+            status = (
+                "cancelled" if type(exc).__name__ == "CancelledError" else "failed"
+            )
+            _emit_worker_event(
+                {
+                    "event": "stage_end",
+                    "name": name,
+                    "status": status,
+                    "metadata": _clean_metadata(step.metadata),
+                    "error_type": type(exc).__name__,
+                    "latency_ms": max(0, round((perf_counter() - started) * 1000)),
+                }
+            )
+            raise
+        else:
+            _emit_worker_event(
+                {
+                    "event": "stage_end",
+                    "name": name,
+                    "status": "ok",
+                    "metadata": _clean_metadata(step.metadata),
+                    "latency_ms": max(0, round((perf_counter() - started) * 1000)),
+                }
+            )
+
+    def finish(self, *, status: str, error_type: str | None = None) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        _emit_worker_event(
+            {
+                "event": "finish",
+                "status": status,
+                "error_type": error_type,
+                "duration_ms": max(0, round((perf_counter() - self.started) * 1000)),
+                "failure_stage": self.failure_stage,
+            }
+        )
+
+
 def start_worker_task(
-    settings: Any,
-    *,
-    document_id: str,
-    attempt_key: str,
-) -> _WorkerTelemetry | None:
+    settings: Any, *, document_id: str, attempt_key: str
+) -> Any:
     """Start one independent worker Trace for a claimed ingestion attempt."""
+    task_hash = opaque_task(str(document_id))
+    if os.getenv(_WORKER_OBS_DISABLED_ENV, "").strip() == "1":
+        return None
+    if _worker_stream_enabled() and bool(
+        getattr(settings, "observability_enabled", False)
+    ):
+        trace_id = hashlib.sha256(
+            f"growagent-rag-attempt:{attempt_key}".encode()
+        ).hexdigest()[:32]
+        return _ChildWorkerTelemetry(trace_id=trace_id, task_hash=task_hash)
     try:
         _controller.ensure_configured(settings)
         if not _controller.enabled:
@@ -2706,11 +2816,194 @@ def start_worker_task(
         return _WorkerTelemetry(
             client,
             trace_id=trace_id,
-            task_hash=opaque_task(str(document_id)),
+            task_hash=task_hash,
         )
     except Exception as exc:
         log.warning(
             "Observability worker task start failed; continuing error=%s",
+            type(exc).__name__,
+        )
+        return None
+
+
+class _ParentWorkerSession:
+    """Supervisor-side state machine turning child JSONL events into one Trace."""
+
+    def __init__(self, client: Any) -> None:
+        self.client = client
+        self.started = perf_counter()
+        self._wt: _WorkerTelemetry | None = None
+        self._open: dict[str, list[_SpanHandle]] = {}
+        self._finished = False
+        self._broken = False
+
+    def feed_line(self, line: str) -> bool:
+        if not line.startswith(_TELEMETRY_PREFIX):
+            return False
+        try:
+            payload = json.loads(line[len(_TELEMETRY_PREFIX) :])
+        except (TypeError, ValueError):
+            return True
+        if not isinstance(payload, dict):
+            return True
+        try:
+            self._dispatch(payload)
+        except Exception as exc:
+            self._broken = True
+            log.warning(
+                "Observability worker stream event failed error=%s",
+                type(exc).__name__,
+            )
+        return True
+
+    def _ensure_root(self, payload: dict[str, Any]) -> None:
+        if self._wt is not None:
+            return
+        trace_id = str(payload.get("trace_id", ""))
+        task_hash = str(payload.get("task_hash", ""))
+        if not _TRACE_ID_HEX.match(trace_id):
+            self._broken = True
+            return
+        if not _HEX_HASH.match(task_hash):
+            self._broken = True
+            return
+        self._wt = _WorkerTelemetry(
+            self.client, trace_id=trace_id, task_hash=task_hash
+        )
+
+    def _dispatch(self, payload: dict[str, Any]) -> None:
+        if self._broken or self._finished:
+            return
+        kind = payload.get("event")
+        if kind == "root_start":
+            self._ensure_root(payload)
+        elif kind == "set":
+            if self._wt is None:
+                return
+            fields = _clean_metadata(payload.get("fields") or {})
+            if fields:
+                self._wt.set(**fields)
+        elif kind == "increment":
+            if self._wt is None:
+                return
+            key = payload.get("key")
+            delta = payload.get("delta")
+            if (
+                isinstance(key, str)
+                and key in _INT_METADATA_KEYS
+                and isinstance(delta, int)
+                and not isinstance(delta, bool)
+                and delta > 0
+            ):
+                self._wt.increment(key, delta)
+        elif kind == "stage_start":
+            if self._wt is None:
+                return
+            name = payload.get("name")
+            if name not in _WORKER_STAGE_NAMES:
+                return
+            metadata = _clean_metadata(payload.get("metadata") or {})
+            handle = self._wt.child(name, metadata)
+            if handle is not None:
+                self._open.setdefault(name, []).append(handle)
+        elif kind == "stage_end":
+            if self._wt is None:
+                return
+            name = payload.get("name")
+            stack = self._open.get(name) if isinstance(name, str) else None
+            handle = stack.pop() if stack else None
+            if handle is None:
+                return
+            status = payload.get("status")
+            if status not in _STATUSES:
+                status = "failed"
+            error_type = payload.get("error_type")
+            if not (
+                isinstance(error_type, str) and _ERROR_TYPE.match(error_type)
+            ):
+                error_type = None
+            latency = payload.get("latency_ms")
+            if not (
+                isinstance(latency, int)
+                and not isinstance(latency, bool)
+                and latency >= 0
+            ):
+                latency = None
+            self._wt.end_child(
+                handle,
+                status=status,
+                metadata=_clean_metadata(payload.get("metadata") or {}),
+                error_type=error_type,
+                latency_ms=latency,
+            )
+        elif kind == "finish":
+            if self._wt is None:
+                return
+            status = payload.get("status")
+            if status not in _STATUSES:
+                status = "failed"
+            error_type = payload.get("error_type")
+            if not (
+                isinstance(error_type, str) and _ERROR_TYPE.match(error_type)
+            ):
+                error_type = None
+            failure_stage = payload.get("failure_stage")
+            if failure_stage not in _FAILURE_STAGES:
+                failure_stage = None
+            duration = payload.get("duration_ms")
+            if not (
+                isinstance(duration, int)
+                and not isinstance(duration, bool)
+                and duration >= 0
+            ):
+                duration = None
+            self._finished = True
+            self._wt.finish(
+                status=status,
+                error_type=error_type,
+                duration_ms=duration,
+                failure_stage=failure_stage,
+            )
+            self._open.clear()
+
+    def close(self, *, status: str = "failed", error_type: str = "WorkerExited") -> None:
+        if self._finished:
+            return
+        self._finished = True
+        try:
+            if self._wt is not None:
+                duration = round((perf_counter() - self.started) * 1000)
+                self._wt.finish(
+                    status=status if status in _STATUSES else "failed",
+                    error_type=error_type if _ERROR_TYPE.match(error_type) else None,
+                    duration_ms=duration,
+                )
+        except Exception as exc:
+            log.warning(
+                "Observability worker session close failed error=%s",
+                type(exc).__name__,
+            )
+
+
+class _ParentWorkerCollector:
+    """Long-lived supervisor collector; owns the only worker-process SDK client."""
+
+    def __init__(self, client: Any) -> None:
+        self.client = client
+
+    def session(self) -> _ParentWorkerSession:
+        return _ParentWorkerSession(self.client)
+
+
+def start_worker_collector(settings: Any) -> _ParentWorkerCollector | None:
+    try:
+        _controller.ensure_configured(settings)
+        if not _controller.enabled or _controller.client is None:
+            return None
+        return _ParentWorkerCollector(_controller.client)
+    except Exception as exc:
+        log.warning(
+            "Observability worker collector start failed; continuing error=%s",
             type(exc).__name__,
         )
         return None

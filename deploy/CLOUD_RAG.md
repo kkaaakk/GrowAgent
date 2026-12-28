@@ -114,6 +114,8 @@ API 512 MiB、PG 256 MiB、Worker 448 MiB/0.8 CPU，内存与 swap 合计上限�
 
 ## 降级和回滚
 
+- **快速关闭监控（不影响业务）**：在 `/srv/growagent/.env` 将 `OBSERVABILITY_ENABLED` 改为 `false`（root 0600 安全编辑器），执行 `bash deploy/ops.sh compose config -q` 后重建 API 与 Worker（`bash deploy/ops.sh compose up -d --force-recreate api`；启用 RAG 时同时重建 worker），无需回滚镜像、删除数据或改动 `DASHSCOPE_API_KEY`、Zilliz 等业务凭据。关闭后的请求不再创建 Trace；此前已入队但未发送的批次可能有限丢失，属预期。监控开启与关闭均不得阻塞 API/Worker 停止，停止宽限 API 120s、Worker 20s。
+- **监控首次/灰度开启**：先以 OFF 完成部署和业务冒烟，再按 `deploy/env.example` 注入 Langfuse 凭据（US 区 `LANGFUSE_BASE_URL=https://us.cloud.langfuse.com`，`LANGFUSE_TRACING_ENVIRONMENT=production`），重建 API/Worker，触发一条合成对话与一条 TXT 入库并回读 Trace；确认无敏感内容、Worker 健康检查保持 healthy、内存无持续增长后再逐步放开。若上报异常或延迟升高，按上一条快速关闭监控。
 - **快速降级（保留版本与数据）**：在当前版本执行 `bash deploy/ops.sh compose --profile rag stop worker`，把 env 中 `POR_ENABLE_RAG` 改为 `false`，执行 `bash deploy/ops.sh compose up -d --no-deps --force-recreate api`。确认 `personal=false`、`web` 保持原值、原件和普通对话正常。重启不会刷新 env；重新启用前先检查积压任务与 Worker 健康状态。
 - **应用版本回滚（不改凭据）**：回滚应用只回退代码镜像与前端，不恢复旧环境文件。先停新 Worker，保留当前 `/srv/growagent/.env`（含当前有效的 `DASHSCOPE_API_KEY`、`POR_RAG_MILVUS_*`、`POR_RAG_WORKSPACE_ID` 及现有口令），进入 `previous` 指向的旧目录，核验 `SHA256SUMS` 后运行旧版 `bash deploy/ops.sh install`。新增表和列保留，禁止删除 PG 卷、旧集合或 workspace。旧代码可能不认识新增环境字段，Compose 会忽略未使用字段；若确实需要调整非密钥字段，只做单项合并，禁止整份覆盖 `.env`。核对 `current`、前端、Nginx、对话及原件。旧版关闭 RAG 时不会清理云向量，回滚期的删除需另行核对。备份中的 `server.env` 仅用于审计比对，不得拷回生产 `.env`，否则可能用已失效的旧 Key 覆盖当前有效 Key。
 - **凭据轮换/凭据回滚与应用回滚分开**：`DASHSCOPE_API_KEY` 失效或轮换时，只用安全编辑器修改 `/srv/growagent/.env` 中该项（root 0600），再执行 `bash deploy/ops.sh compose config -q` 与 `bash deploy/ops.sh install` 重建 API/Worker；不要把凭据处理混入应用版本回滚，也不要从旧备份恢复 Key。失效 Key 写过的旧备份（含 `server.env`）标记作废，不用于恢复。

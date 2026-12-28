@@ -1,0 +1,268 @@
+{
+  "modes": {
+    "off": {
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "run_ms_median": 300.73,
+      "run_ms_p95": 563.5,
+      "rss_mib": 172.88,
+      "startup_ms": 4000.784
+    },
+    "503": {
+      "mode": "503",
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "failure_types": [],
+      "run_ms_median": 320.17,
+      "run_ms_p95": 751.74,
+      "rss_before_mib": 164.84,
+      "rss_after_mib": 188.93,
+      "rss_peak_mib": 188.93,
+      "startup_ms": 5857.475,
+      "run_ms_vs_off_pct": 6.46,
+      "sink": {
+        "mode": "503",
+        "requests": 1,
+        "failed_requests": 1,
+        "accepted_requests": 0,
+        "spans_seen": 42,
+        "spans_accepted": 0,
+        "responses": {
+          "200": 0,
+          "401": 0,
+          "429": 0,
+          "500": 0,
+          "503": 1
+        }
+      },
+      "spans_accepted_delta": 0
+    },
+    "401": {
+      "mode": "401",
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "failure_types": [],
+      "run_ms_median": 342.28,
+      "run_ms_p95": 736.92,
+      "rss_before_mib": 164.78,
+      "rss_after_mib": 188.4,
+      "rss_peak_mib": 188.4,
+      "startup_ms": 7370.915,
+      "run_ms_vs_off_pct": 13.82,
+      "sink": {
+        "mode": "401",
+        "requests": 3,
+        "failed_requests": 2,
+        "accepted_requests": 1,
+        "spans_seen": 112,
+        "spans_accepted": 28,
+        "responses": {
+          "200": 1,
+          "401": 1,
+          "429": 0,
+          "500": 0,
+          "503": 1
+        }
+      },
+      "spans_accepted_delta": 0
+    },
+    "429": {
+      "mode": "429",
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "failure_types": [],
+      "run_ms_median": 290.95,
+      "run_ms_p95": 703.64,
+      "rss_before_mib": 164.58,
+      "rss_after_mib": 188.6,
+      "rss_peak_mib": 188.6,
+      "startup_ms": 5731.842,
+      "run_ms_vs_off_pct": -3.25,
+      "sink": {
+        "mode": "429",
+        "requests": 9,
+        "failed_requests": 8,
+        "accepted_requests": 1,
+        "spans_seen": 364,
+        "spans_accepted": 28,
+        "responses": {
+          "200": 1,
+          "401": 1,
+          "429": 6,
+          "500": 0,
+          "503": 1
+        }
+      },
+      "spans_accepted_delta": 0
+    },
+    "500": {
+      "mode": "500",
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "failure_types": [],
+      "run_ms_median": 332.52,
+      "run_ms_p95": 732.44,
+      "rss_before_mib": 164.49,
+      "rss_after_mib": 188.29,
+      "rss_peak_mib": 188.29,
+      "startup_ms": 7389.067,
+      "run_ms_vs_off_pct": 10.57,
+      "sink": {
+        "mode": "500",
+        "requests": 10,
+        "failed_requests": 9,
+        "accepted_requests": 1,
+        "spans_seen": 406,
+        "spans_accepted": 28,
+        "responses": {
+          "200": 1,
+          "401": 1,
+          "429": 6,
+          "500": 1,
+          "503": 1
+        }
+      },
+      "spans_accepted_delta": 0
+    },
+    "stall": {
+      "mode": "stall",
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "failure_types": [],
+      "run_ms_median": 336.31,
+      "run_ms_p95": 759.17,
+      "rss_before_mib": 164.91,
+      "rss_after_mib": 188.94,
+      "rss_peak_mib": 188.94,
+      "startup_ms": 8019.666,
+      "run_ms_vs_off_pct": 11.83,
+      "sink": {
+        "mode": "stall",
+        "requests": 11,
+        "failed_requests": 9,
+        "accepted_requests": 1,
+        "spans_seen": 448,
+        "spans_accepted": 28,
+        "responses": {
+          "200": 1,
+          "401": 1,
+          "429": 6,
+          "500": 1,
+          "503": 1
+        }
+      },
+      "spans_accepted_delta": 0
+    },
+    "unreachable": {
+      "mode": "unreachable",
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "failure_types": [],
+      "run_ms_median": 329.93,
+      "run_ms_p95": 692.38,
+      "rss_before_mib": 164.72,
+      "rss_after_mib": 188.59,
+      "rss_peak_mib": 188.59,
+      "startup_ms": 7448.78,
+      "run_ms_vs_off_pct": 9.71
+    },
+    "connection_refused": {
+      "mode": "connection_refused",
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "failure_types": [],
+      "run_ms_median": 328.63,
+      "run_ms_p95": 710.1,
+      "rss_before_mib": 164.44,
+      "rss_after_mib": 188.74,
+      "rss_peak_mib": 188.75,
+      "startup_ms": 7337.288,
+      "run_ms_vs_off_pct": 9.28
+    },
+    "dns_failure": {
+      "mode": "dns_failure",
+      "attempts": 3,
+      "successes": 3,
+      "success_rate": 1.0,
+      "failure_types": [],
+      "run_ms_median": 302.46,
+      "run_ms_p95": 665.94,
+      "rss_before_mib": 164.35,
+      "rss_after_mib": 188.81,
+      "rss_peak_mib": 188.81,
+      "startup_ms": 7185.034,
+      "run_ms_vs_off_pct": 0.58
+    },
+    "queue_full": {
+      "attempts": 12,
+      "successes": 12,
+      "success_rate": 1.0,
+      "run_ms_median": 304.9,
+      "run_ms_vs_off_pct": 1.39,
+      "queue_size_configured": 128,
+      "rss_peak_mib": 192.23,
+      "spans_accepted_delta": 0,
+      "note": "OTEL_BSP_MAX_QUEUE_SIZE=128 test override; production default 2048"
+    }
+  },
+  "worker": {
+    "503": {
+      "mode": "503",
+      "business_ok": true,
+      "status": "ready",
+      "elapsed_ms": 6148.2
+    },
+    "stall": {
+      "mode": "stall",
+      "business_ok": true,
+      "status": "ready",
+      "elapsed_ms": 5944.0
+    },
+    "retry_503": {
+      "mode": "retry_503",
+      "business_ok": true,
+      "status": "ready",
+      "elapsed_ms": 21099.6,
+      "note": "fail-once index then retry; status ready proves retry recovery"
+    },
+    "unreachable": {
+      "mode": "unreachable",
+      "business_ok": true,
+      "status": "ready",
+      "elapsed_ms": 6148.4
+    }
+  },
+  "special": {
+    "recovery_after_503": {
+      "successes": 2,
+      "run_ms_median": 524.28,
+      "spans_accepted_delta": 28,
+      "recovered": true
+    },
+    "sdk_init_failure": {
+      "configure": false,
+      "start_run_none": true,
+      "business_safe": true
+    },
+    "shutdown_with_pending_spans": {
+      "returncode": 0,
+      "shutdown_call_seconds": 0.505,
+      "process_wall_seconds": 5.04,
+      "bounded": true
+    }
+  },
+  "environment": "local_isolated",
+  "summary": {
+    "api_modes_all_succeeded": true,
+    "worker_all_ready": true,
+    "max_api_overhead_pct": 13.82
+  }
+}

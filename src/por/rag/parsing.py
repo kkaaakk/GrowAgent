@@ -314,6 +314,7 @@ def parse_document(
     on_submit=None,
     on_upload=None,
     on_cleanup=None,
+    metrics=None,
 ) -> dict:
     file_type = "md" if file_type == "markdown" else file_type
     if file_type not in SUPPORTED_TYPES:
@@ -332,6 +333,7 @@ def parse_document(
             on_submit=on_submit,
             on_upload=on_upload,
             on_cleanup=on_cleanup,
+            metrics=metrics,
         )
     if file_type in TEXT_TYPES:
         try:

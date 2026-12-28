@@ -11,7 +11,7 @@ from agents import RunContextWrapper, function_tool
 from agents.tool_context import ToolContext
 from pydantic import Field, ValidationError
 
-from por import wiki
+from por import observability, wiki
 from por.config import ConfigurationError
 from por.data_platform import evidence
 from por.harness import Invocation, tool_call
@@ -54,14 +54,14 @@ def _authorised_text(run) -> str:
     return "\n\n".join(parts)
 
 
-def _create_wiki(space, path: str, content: str, run) -> dict:
+def _create_wiki(space, path: str, content: str, run, call_id=None) -> dict:
     relative = wiki.member_path(path)
     prepared = wiki.prepare_page(
         content, run=run, fallback_title=Path(relative).stem
     )
     wiki.validate_metrics(prepared, _authorised_text(run))
     result = space.create(wiki.workspace_path(relative), prepared)
-    run.record_wiki_change(
+    persisted = run.record_wiki_change(
         relative,
         wiki.parse_metadata(prepared)["title"],
         "created",
@@ -71,10 +71,20 @@ def _create_wiki(space, path: str, content: str, run) -> dict:
         index = wiki.refresh_index(space)
     except Exception as exc:
         index = {"error": f"{type(exc).__name__}"}
+    observability.record_wiki_operation(
+        run,
+        call_id,
+        operation="create",
+        changed=True,
+        version_updated=bool(result.get("version")),
+        index_updated=not bool(index.get("error")),
+        persist_ok=bool(persisted),
+        deferred=not bool(persisted),
+    )
     return {**result, "path": f"wiki/{relative}", **_index_warning(index)}
 
 
-def _edit_wiki(space, path: str, content: str, expected: str, run) -> dict:
+def _edit_wiki(space, path: str, content: str, expected: str, run, call_id=None) -> dict:
     relative = wiki.member_path(path)
     existing = space.read(wiki.workspace_path(relative))["content"]
     prepared = wiki.prepare_page(
@@ -85,7 +95,7 @@ def _edit_wiki(space, path: str, content: str, expected: str, run) -> dict:
     )
     wiki.validate_metrics(prepared, _authorised_text(run))
     result = space.edit(wiki.workspace_path(relative), prepared, expected)
-    run.record_wiki_change(
+    persisted = run.record_wiki_change(
         relative,
         wiki.parse_metadata(prepared)["title"],
         "updated",
@@ -95,6 +105,18 @@ def _edit_wiki(space, path: str, content: str, expected: str, run) -> dict:
         index = wiki.refresh_index(space)
     except Exception as exc:
         index = {"error": f"{type(exc).__name__}"}
+    new_version = result.get("version")
+    updated = bool(new_version) and new_version != expected
+    observability.record_wiki_operation(
+        run,
+        call_id,
+        operation="update",
+        changed=updated,
+        version_updated=updated,
+        index_updated=not bool(index.get("error")),
+        persist_ok=bool(persisted),
+        deferred=not bool(persisted),
+    )
     return {**result, "path": f"wiki/{relative}", **_index_warning(index)}
 
 
@@ -141,13 +163,31 @@ async def read_file(
     limit: Annotated[int, Field(ge=0, le=24000)] = 0,
 ) -> str:
     """读取指定文本文件，可按字符偏移分段读取。返回内容、总长度、下一偏移和 version。"""
+    invocation = context.context
+    run = invocation.memory
+    target = path.strip()
+    if target.startswith("./"):
+        target = target[2:]
+    is_wiki = target == "wiki" or target.startswith("wiki/")
     try:
         async with tool_call(context, search=False):
             result = await asyncio.to_thread(
                 workspace(context).read, path, offset, limit or None
             )
     except WorkspaceError as exc:
+        if is_wiki:
+            observability.record_wiki_operation(
+                run,
+                context.tool_call_id,
+                operation="read",
+                error_code=getattr(exc, "code", "workspace_error"),
+                failed=True,
+            )
         return failure(exc)
+    if is_wiki:
+        observability.record_wiki_operation(
+            run, context.tool_call_id, operation="read"
+        )
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -159,30 +199,77 @@ async def write_file(
 ) -> str:
     """在 wiki/ 创建新 Wiki 页面，必须包含 YAML Front Matter（title、summary、tags）。"""
     invocation = context.context
-    if not invocation.wiki_write:
-        return '{"error":"write_forbidden","detail":"Delegated agents cannot write the Wiki."}'
     run = invocation.memory
+    if not invocation.wiki_write:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="create",
+            error_code="write_forbidden",
+            failed=True,
+        )
+        return '{"error":"write_forbidden","detail":"Delegated agents cannot write the Wiki."}'
     if run.wiki_no_save:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="create",
+            error_code="wiki_no_save",
+            failed=True,
+        )
         return '{"error":"wiki_no_save","detail":"The user asked not to save in this turn."}'
     if not run.wiki_auto_save and not run.wiki_explicit_save:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="create",
+            error_code="wiki_auto_save_disabled",
+            failed=True,
+        )
         return '{"error":"wiki_auto_save_disabled","detail":"Only an explicit user request can write the Wiki now."}'
     try:
         async with tool_call(context, search=False):
             space = workspace(context)
             async with space.writing():
                 result = await asyncio.to_thread(
-                    _create_wiki, space, path, content, invocation.memory
+                    _create_wiki,
+                    space,
+                    path,
+                    content,
+                    invocation.memory,
+                    context.tool_call_id,
                 )
     except wiki.WikiPathError as exc:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="create",
+            error_code="path_denied",
+            failed=True,
+        )
         return json.dumps(
             {"error": "path_denied", "detail": str(exc)}, ensure_ascii=False
         )
     except wiki.WikiMetadataError as exc:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="create",
+            error_code="wiki_metadata_invalid",
+            failed=True,
+        )
         return json.dumps(
             {"error": "wiki_metadata_invalid", "detail": str(exc)},
             ensure_ascii=False,
         )
     except WorkspaceError as exc:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="create",
+            error_code=getattr(exc, "code", "workspace_error"),
+            failed=True,
+        )
         return failure(exc)
     return json.dumps(result, ensure_ascii=False)
 
@@ -196,12 +283,33 @@ async def edit_file(
 ) -> str:
     """修改 wiki/ 已有页面。expected_version 必须来自最近一次 read_file。"""
     invocation = context.context
-    if not invocation.wiki_write:
-        return '{"error":"write_forbidden","detail":"Delegated agents cannot write the Wiki."}'
     run = invocation.memory
+    if not invocation.wiki_write:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="update",
+            error_code="write_forbidden",
+            failed=True,
+        )
+        return '{"error":"write_forbidden","detail":"Delegated agents cannot write the Wiki."}'
     if run.wiki_no_save:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="update",
+            error_code="wiki_no_save",
+            failed=True,
+        )
         return '{"error":"wiki_no_save","detail":"The user asked not to save in this turn."}'
     if not run.wiki_auto_save and not run.wiki_explicit_save:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="update",
+            error_code="wiki_auto_save_disabled",
+            failed=True,
+        )
         return '{"error":"wiki_auto_save_disabled","detail":"Only an explicit user request can write the Wiki now."}'
     try:
         async with tool_call(context, search=False):
@@ -214,17 +322,39 @@ async def edit_file(
                     content,
                     expected_version,
                     invocation.memory,
+                    context.tool_call_id,
                 )
     except wiki.WikiPathError as exc:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="update",
+            error_code="path_denied",
+            failed=True,
+        )
         return json.dumps(
             {"error": "path_denied", "detail": str(exc)}, ensure_ascii=False
         )
     except wiki.WikiMetadataError as exc:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="update",
+            error_code="wiki_metadata_invalid",
+            failed=True,
+        )
         return json.dumps(
             {"error": "wiki_metadata_invalid", "detail": str(exc)},
             ensure_ascii=False,
         )
     except WorkspaceError as exc:
+        observability.record_wiki_operation(
+            run,
+            context.tool_call_id,
+            operation="update",
+            error_code=getattr(exc, "code", "workspace_error"),
+            failed=True,
+        )
         return failure(exc)
     return json.dumps(result, ensure_ascii=False)
 
@@ -257,6 +387,7 @@ async def read_evidence(
     invocation.grant([ref])
     page = evidence.page(record.text, offset, limit)
     invocation.show_page(ref, page)
+    observability.record_evidence_page_read(invocation.memory, offset)
     return json.dumps({"id": ref, **page}, ensure_ascii=False)
 
 
@@ -310,4 +441,8 @@ async def tavily_search(
                 )
             except ValidationError:
                 continue
+        if getattr(invocation.memory, "telemetry", None) is not None:
+            return await invocation.collect(
+                records, tool_call_id=context.tool_call_id
+            )
         return await invocation.collect(records)

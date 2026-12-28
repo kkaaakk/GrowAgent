@@ -10,6 +10,7 @@ from agents import function_tool
 from agents.tool_context import ToolContext
 from pydantic import Field
 
+from por import observability
 from por.data_platform import evidence
 from por.data_platform.documents import DocumentError, DocumentNotFound
 from por.harness import Invocation, tool_call
@@ -97,13 +98,48 @@ async def search_knowledge(
         async with tool_call(context, search=True):
             run.rag_searches += 1
             run.knowledge_calls += 1
-            outcome = await asyncio.to_thread(
-                search_documents,
-                run.settings,
-                run.user_id,
-                query,
+            rag_handle = observability.rag_search_start(
+                run,
+                context.tool_call_id,
+                backend="cloud_zilliz" if run.settings.cloud else "local_milvus",
+                scope_kind="attachments" if run.attachments else "all",
+                scope_document_count=len(scope) if scope else 0,
                 top_k=limit,
-                document_ids=scope,
+            )
+            metrics = {} if rag_handle is not None else None
+            if metrics is not None:
+                metrics["stage"] = "setup"
+            options = {"top_k": limit, "document_ids": scope}
+            if metrics is not None:
+                options["metrics"] = metrics
+            try:
+                outcome = await asyncio.to_thread(
+                    search_documents,
+                    run.settings,
+                    run.user_id,
+                    query,
+                    **options,
+                )
+            except BaseException as exc:
+                observability.rag_search_end(
+                    run,
+                    rag_handle,
+                    status=(
+                        "cancelled"
+                        if isinstance(exc, asyncio.CancelledError)
+                        else "failed"
+                    ),
+                    metrics=metrics,
+                    error_type=type(exc).__name__,
+                )
+                raise
+            observability.rag_search_end(
+                run,
+                rag_handle,
+                status=(
+                    "degraded" if (metrics or {}).get("rerank_degraded") else "ok"
+                ),
+                metrics=metrics,
             )
             records = []
             for result in outcome["results"]:
@@ -117,7 +153,12 @@ async def search_knowledge(
                         chunk_id=result["chunk_id"],
                     )
                 )
-            previews = json.loads(await invocation.collect(records))
+            if getattr(run, "telemetry", None) is not None:
+                previews = json.loads(
+                    await invocation.collect(records, tool_call_id=context.tool_call_id)
+                )
+            else:
+                previews = json.loads(await invocation.collect(records))
     except DocumentError as exc:
         return _error("knowledge_error", str(exc))
     except Exception:
@@ -182,14 +223,40 @@ async def read_document(
     try:
         async with tool_call(context, search=False):
             run.knowledge_calls += 1
-            result = await asyncio.to_thread(
-                read_personal,
-                run.settings,
-                run.user_id,
-                document_id,
-                chunk_id=chunk_id,
+            read_handle = observability.rag_read_start(
+                run,
+                context.tool_call_id,
+                read_mode="chunk" if chunk_id else "page",
                 offset=offset,
                 limit=limit,
+            )
+            try:
+                result = await asyncio.to_thread(
+                    read_personal,
+                    run.settings,
+                    run.user_id,
+                    document_id,
+                    chunk_id=chunk_id,
+                    offset=offset,
+                    limit=limit,
+                )
+            except BaseException as exc:
+                observability.rag_read_end(
+                    run,
+                    read_handle,
+                    status=(
+                        "cancelled"
+                        if isinstance(exc, asyncio.CancelledError)
+                        else "failed"
+                    ),
+                    error_type=type(exc).__name__,
+                )
+                raise
+            observability.rag_read_end(
+                run,
+                read_handle,
+                status="ok",
+                returned_chars=len(result.get("text") or ""),
             )
             document = result["document"]
             record = evidence.record_result(
@@ -202,7 +269,12 @@ async def read_document(
                 document_id=document["document_id"],
                 chunk_id=result.get("chunk_id"),
             )
-            preview = json.loads(await invocation.collect([record]))[0]
+            if getattr(run, "telemetry", None) is not None:
+                preview = json.loads(
+                    await invocation.collect([record], tool_call_id=context.tool_call_id)
+                )[0]
+            else:
+                preview = json.loads(await invocation.collect([record]))[0]
     except DocumentNotFound as exc:
         return _error("not_found", str(exc))
     except DocumentError as exc:

@@ -1,0 +1,224 @@
+{
+  "image": "growagent:phase05.3-test",
+  "compose_file": "deploy/compose.yaml",
+  "project": "grow53_266eab12",
+  "limits_expected": {
+    "api_mib": 512,
+    "worker_mib": 448,
+    "worker_cpus": 0.8,
+    "postgres_mib": 256
+  },
+  "soak_seconds": 0,
+  "stages": {
+    "startup": {
+      "healthy": true,
+      "inspect": {
+        "api": {
+          "running": true,
+          "oom_killed": false,
+          "exit_code": 0,
+          "restart_count": 0,
+          "health": "healthy",
+          "memory_limit_bytes": 536870912,
+          "nano_cpus": 0
+        },
+        "worker": {
+          "running": true,
+          "oom_killed": false,
+          "exit_code": 0,
+          "restart_count": 0,
+          "health": "healthy",
+          "memory_limit_bytes": 469762048,
+          "nano_cpus": 800000000
+        },
+        "db": {
+          "running": true,
+          "oom_killed": false,
+          "exit_code": 0,
+          "restart_count": 0,
+          "health": "healthy",
+          "memory_limit_bytes": 268435456,
+          "nano_cpus": 0
+        }
+      },
+      "limits_match": true
+    },
+    "worker_heartbeat": {
+      "exit_code": 0,
+      "stdout": "ok"
+    },
+    "chat_baseline": [
+      {
+        "ok": true,
+        "http_status": 200,
+        "events": 17,
+        "has_answer": true,
+        "elapsed_ms": 10028.6,
+        "usage_total_tokens": 3000
+      },
+      {
+        "ok": true,
+        "http_status": 200,
+        "events": 17,
+        "has_answer": true,
+        "elapsed_ms": 3209.5,
+        "usage_total_tokens": 3047
+      }
+    ],
+    "ingest_healthy": {
+      "ok": true,
+      "status": "ready",
+      "document_id": "8e86eeede1814ebebe9ab6fe956d11ed",
+      "elapsed_ms": 24357.3,
+      "upload_to_ready_ms": 24357.3
+    },
+    "sink_after_healthy": {
+      "mode": "ok",
+      "requests": 6,
+      "bytes": 7115,
+      "spans": 25,
+      "failed": 0
+    },
+    "outage_503": {
+      "ingest": {
+        "ok": true,
+        "status": "ready",
+        "document_id": "a4b959692a9e46509662d516110156c5",
+        "elapsed_ms": 21172.5,
+        "upload_to_ready_ms": 21172.5
+      },
+      "chat": {
+        "ok": true,
+        "http_status": 200,
+        "events": 17,
+        "has_answer": true,
+        "elapsed_ms": 6103.6,
+        "usage_total_tokens": 3047
+      },
+      "spans_delta": 0
+    },
+    "recovery": {
+      "ingest": {
+        "ok": true,
+        "status": "ready",
+        "document_id": "3ff2e9e7b8e44c16a06dde928a18ac2a",
+        "elapsed_ms": 21174.5,
+        "upload_to_ready_ms": 21174.5
+      },
+      "spans_delta_after_recovery": 7
+    },
+    "soak": {
+      "duration_seconds": 5.1,
+      "chats": 0,
+      "documents": 0,
+      "memory_samples": {
+        "api": {
+          "count": 1,
+          "min_mib": 176.0,
+          "max_mib": 176.0,
+          "last_mib": 176.0
+        },
+        "worker": {
+          "count": 1,
+          "min_mib": 163.9,
+          "max_mib": 163.9,
+          "last_mib": 163.9
+        },
+        "db": {
+          "count": 1,
+          "min_mib": 38.73,
+          "max_mib": 38.73,
+          "last_mib": 38.73
+        }
+      }
+    },
+    "during_run_inspect": {
+      "api": {
+        "running": true,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "healthy",
+        "memory_limit_bytes": 536870912,
+        "nano_cpus": 0
+      },
+      "worker": {
+        "running": true,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "healthy",
+        "memory_limit_bytes": 469762048,
+        "nano_cpus": 800000000
+      },
+      "db": {
+        "running": true,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "healthy",
+        "memory_limit_bytes": 268435456,
+        "nano_cpus": 0
+      }
+    },
+    "stalled_shutdown": {
+      "ingest": {
+        "ok": true,
+        "status": "ready",
+        "document_id": "914f3c2ab5e8444db365e99720d99cf0",
+        "elapsed_ms": 22177.3,
+        "upload_to_ready_ms": 22177.3
+      },
+      "compose_stop_returncode": 0,
+      "stop_elapsed_seconds": 9.71
+    },
+    "final_inspect": {
+      "api": {
+        "running": false,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "unhealthy",
+        "memory_limit_bytes": 536870912,
+        "nano_cpus": 0
+      },
+      "worker": {
+        "running": false,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "unhealthy",
+        "memory_limit_bytes": 469762048,
+        "nano_cpus": 800000000
+      },
+      "db": {
+        "running": false,
+        "oom_killed": false,
+        "exit_code": 0,
+        "restart_count": 0,
+        "health": "unhealthy",
+        "memory_limit_bytes": 268435456,
+        "nano_cpus": 0
+      }
+    }
+  },
+  "local_note": "Local Docker Desktop container limits only; not a 2C2G host acceptance.",
+  "compose_config_ok": true,
+  "compose_up_returncode": 0,
+  "containers": {
+    "api": "grow53_266eab12-api-1",
+    "worker": "grow53_266eab12-worker-1",
+    "db": "grow53_266eab12-db-1"
+  },
+  "passed": true,
+  "cleanup": {
+    "collection_dropped": true,
+    "compose_down": true
+  },
+  "sink": {
+    "requests": 10,
+    "bytes": 10066,
+    "spans": 32,
+    "failed": 0
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "environment": "phase05-3-probe",
+  "endpoint": "https://us.cloud.langfuse.com/api/public/otel/v1/traces",
+  "header_variants": {
+    "full_sdk_default": {
+      "statuses": [
+        200
+      ],
+      "p50_ms": 2721.1,
+      "min_ms": 1881.3,
+      "max_ms": 3560.9
+    },
+    "auth_only": {
+      "statuses": [
+        200
+      ],
+      "p50_ms": 2193.2,
+      "min_ms": 1855.1,
+      "max_ms": 2531.3
+    },
+    "auth_and_ingestion": {
+      "statuses": [
+        200
+      ],
+      "p50_ms": 2542.9,
+      "min_ms": 1887.7,
+      "max_ms": 3198.1
+    },
+    "auth_ingestion_public_key": {
+      "statuses": [
+        200
+      ],
+      "p50_ms": 2113.4,
+      "min_ms": 1799.9,
+      "max_ms": 2426.9
+    },
+    "auth_ingestion_sdk_name_version": {
+      "statuses": [
+        200
+      ],
+      "p50_ms": 1964.2,
+      "min_ms": 1769.3,
+      "max_ms": 2159.1
+    },
+    "auth_ingestion_public_key_sdk_name": {
+      "statuses": [
+        200
+      ],
+      "p50_ms": 2227.9,
+      "min_ms": 1800.5,
+      "max_ms": 2655.3
+    },
+    "auth_ingestion_public_key_version": {
+      "statuses": [
+        200
+      ],
+      "p50_ms": 2175.1,
+      "min_ms": 1907.0,
+      "max_ms": 2443.1
+    }
+  },
+  "sdk_default_client": {
+    "flushes": [
+      {
+        "ok": true,
+        "ms": 1598.5
+      },
+      {
+        "ok": true,
+        "ms": 467.4
+      },
+      {
+        "ok": true,
+        "ms": 527.1
+      },
+      {
+        "ok": true,
+        "ms": 785.4
+      },
+      {
+        "ok": true,
+        "ms": 439.4
+      },
+      {
+        "ok": true,
+        "ms": 436.9
+      }
+    ],
+    "success_count": 6,
+    "p50_ms": 497.2,
+    "max_ms": 1598.5
+  },
+  "api_readback": {
+    "status": 200,
+    "found": true,
+    "trace_id": "c9a0f3210b37660ae189ab014fb5edd6",
+    "observation_count": 1,
+    "names": [
+      "phase053.sdk_default"
+    ],
+    "input_present": false,
+    "output_present": false
+  },
+  "conclusion": "all header variants returned 200 with comparable latency; no header-specific stall reproduced in this window; production default SDK export succeeded"
+}

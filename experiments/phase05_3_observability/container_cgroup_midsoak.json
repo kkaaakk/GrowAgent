@@ -1,0 +1,41 @@
+{
+  "timestamp": "2026-12-28T05:18:43Z",
+  "containers": {
+    "worker": {
+      "memory.current": 80674816,
+      "memory.peak": 222830592,
+      "events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      }
+    },
+    "api": {
+      "memory.current": 175230976,
+      "memory.peak": 189100032,
+      "events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      }
+    },
+    "db": {
+      "memory.current": 78589952,
+      "memory.peak": 86695936,
+      "events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      }
+    }
+  }
+}

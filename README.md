@@ -51,7 +51,8 @@ flowchart LR
 | 嵌入 | 百炼 `text-embedding-v4`，1024 维 | 原本地 BGE-M3 峰值约 **1983.8 MiB**；云端调用避免常驻权重，代价是网络延迟与外部服务依赖 |
 | 向量检索 | Zilliz Cloud（托管 Milvus），Dense COSINE + 原生 BM25 + RRF | 保留混合检索：语义召回与关键词精确匹配互补；Reranker 默认关闭，避免额外 CPU/延迟 |
 | 分块 | 轻量 UTF-8 字节预算（480 业务目标 → 1440 字节，8000 字节序列化保护） | 不加载本地 Tokenizer；实际 Token 以接口 `usage` 为准 |
-| 入库队列 | PostgreSQL 任务表 + 独立 Worker 进程 | 单机低内存下不引入 Redis / Celery / Kafka；Worker 限制 448 MiB / 0.8 CPU，单槽位处理 |
+| 入库队列 | PostgreSQL 任务表 + 独立 Worker 进程 | 单机低内存下不引入 Redis / Celery / Kafka；Worker 限制 448 MiB / 0.8 CPU，单槽位处理；任务子进程隔离，监督进程持有常驻可观测性客户端 |
+| 可观测性（可选） | Langfuse Cloud OTLP，默认关闭 | 白名单运行元数据、异步有界队列、有限超时与丢弃；关闭/降级不影响业务与健康检查 |
 | 图片/空白处理 | 本地 Pillow 像素统计拦截明确空白、纯色图片；其余图片走 ParseX | 不调用额外视觉模型；避免上游对空白图返回模板化虚构内容 |
 
 云端化带来的代价是检索与解析依赖公网服务：Zilliz Free 长时间无操作可能挂起，ParseX 与百炼调用有超时/配额上限，因此代码包含严格错误分类、超时续查、清理台账与补偿、失败保留原件重处理等机制；检索延迟与完整问答延迟需分开看（见下）。
@@ -116,6 +117,8 @@ tests/              后端集成与回归测试
 - 云端 RAG 更新、降级与回滚：[deploy/CLOUD_RAG.md](deploy/CLOUD_RAG.md)
 - 后续优化清单：[docs/V1_1_OPTIMIZATION_LIST.md](docs/V1_1_OPTIMIZATION_LIST.md)
 - Phase 05.1 可观测性设计与实验报告：[docs/PHASE_05_1_OBSERVABILITY.md](docs/PHASE_05_1_OBSERVABILITY.md)
+- Phase 05.2 业务模块可观测性报告：[docs/PHASE_05_2_OBSERVABILITY.md](docs/PHASE_05_2_OBSERVABILITY.md)
+- Phase 05.3 生产适配与优化报告：[docs/PHASE_05_3_OBSERVABILITY.md](docs/PHASE_05_3_OBSERVABILITY.md)
 
 本地完整 RAG 实验需 PostgreSQL、本地 Milvus、BGE-M3 权重与 `DASHSCOPE_API_KEY`，详见开发指南；生产镜像只安装 `cloud` 轻量依赖组，不携带本地推理权重，也不需要宿主机 Node、Python 或外部镜像仓库。
 

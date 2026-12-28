@@ -1,0 +1,123 @@
+{
+  "platform": "Windows-10-10.0.26300-SP0",
+  "python": "3.11.9",
+  "baseline_commit": "f0609e5d0780549170148acb0e6e7a3753d8d09f",
+  "iterations": 30,
+  "warmup": 5,
+  "workload": {
+    "model_delay_ms": 12,
+    "rag_embed_ms": 4,
+    "rag_search_ms": 6,
+    "expected_per_run": {
+      "model_calls": 4,
+      "tool_calls": 2,
+      "search_calls": 1,
+      "http_usage_total_tokens": 48
+    }
+  },
+  "groups": {
+    "A_off": {
+      "count": 30,
+      "run_p50_ms": 294.702,
+      "run_p95_ms": 324.402,
+      "first_response_p50_ms": 226.885,
+      "first_response_p95_ms": 251.744,
+      "model_calls_set": [
+        4
+      ],
+      "tool_calls_set": [
+        2
+      ],
+      "search_calls_set": [
+        1
+      ],
+      "total_tokens_set": [
+        48
+      ],
+      "startup_ms": 3933.514,
+      "idle_rss_mib": 173.28,
+      "peak_rss_mib": 177.13,
+      "end_rss_mib": 177.13,
+      "rag_samples": 30,
+      "rag_p50_ms": 10.743,
+      "rag_p95_ms": 11.074,
+      "observations_per_run": 0,
+      "upload_bytes_per_run": 0
+    },
+    "B_base": {
+      "count": 30,
+      "run_p50_ms": 299.952,
+      "run_p95_ms": 353.746,
+      "first_response_p50_ms": 231.092,
+      "first_response_p95_ms": 274.758,
+      "model_calls_set": [
+        4
+      ],
+      "tool_calls_set": [
+        2
+      ],
+      "search_calls_set": [
+        1
+      ],
+      "total_tokens_set": [
+        48
+      ],
+      "startup_ms": 5776.967,
+      "idle_rss_mib": 189.11,
+      "peak_rss_mib": 193.91,
+      "end_rss_mib": 193.77,
+      "rag_samples": 30,
+      "rag_p50_ms": 10.677,
+      "rag_p95_ms": 11.292,
+      "observations_per_run": 10.0,
+      "upload_bytes_per_run": 786.37,
+      "run_p50_vs_off_pct": 1.781,
+      "first_response_p50_vs_off_pct": 1.854
+    },
+    "C_new": {
+      "count": 30,
+      "run_p50_ms": 303.064,
+      "run_p95_ms": 338.173,
+      "first_response_p50_ms": 235.177,
+      "first_response_p95_ms": 267.751,
+      "model_calls_set": [
+        4
+      ],
+      "tool_calls_set": [
+        2
+      ],
+      "search_calls_set": [
+        1
+      ],
+      "total_tokens_set": [
+        48
+      ],
+      "startup_ms": 7183.223,
+      "idle_rss_mib": 190.12,
+      "peak_rss_mib": 194.6,
+      "end_rss_mib": 194.6,
+      "rag_samples": 30,
+      "rag_p50_ms": 10.804,
+      "rag_p95_ms": 11.127,
+      "observations_per_run": 14.0,
+      "upload_bytes_per_run": 1152.1,
+      "run_p50_vs_off_pct": 2.837,
+      "first_response_p50_vs_off_pct": 3.655
+    }
+  },
+  "otlp_sink_measured_delta": {
+    "B_base": {
+      "requests": 7,
+      "bytes": 23591,
+      "spans": 300,
+      "failed": 0
+    },
+    "C_new": {
+      "requests": 7,
+      "bytes": 34563,
+      "spans": 420,
+      "failed": 0
+    }
+  },
+  "all_counters_consistent": true
+}

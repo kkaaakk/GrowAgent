@@ -150,10 +150,14 @@ Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers $headers -ContentType '
 | OBSERVABILITY_ENABLED | false。关闭时不导入 Langfuse SDK、不创建客户端，业务无观测开销 |
 | LANGFUSE_PUBLIC_KEY · LANGFUSE_SECRET_KEY · LANGFUSE_BASE_URL | Langfuse Cloud 凭据与区域地址；仅在显式开启监控时使用，禁止提交真实密钥 |
 | LANGFUSE_TRACING_ENVIRONMENT | development。Langfuse 环境标签 |
-| LANGFUSE_TIMEOUT | 5（秒，1–60）。后台 OTLP 单次批次上报超时；默认导出器外层带失败清理连接池重试（最多 8 次尝试、45s 预算，Cloud 按 span ID 去重），避免卡死隧道直接整批丢弃；业务请求不等待该上报 |
-| OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS | 5。应用关闭时异步、有限时间等待剩余观测数据上报 |
+| LANGFUSE_TIMEOUT | 5（秒，1–60）。SDK 官方 OTLP HTTP 导出单批总预算（连接/读取及内置有限重试都受其约束）；导出在 SDK 后台线程执行，失败批次有限丢失，业务请求与 Worker 任务不等待网络 |
+| OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS | 5。应用/Worker 关闭时在守护线程中有限等待最终 flush/shutdown，超时返回并丢弃未发送批次，不阻塞进程退出 |
 
-Phase 05.1 采用 Langfuse Python SDK `5.3.0` 与现有 Harness/Budget/RunHooks 的手动旁路埋点，保留 OpenAI Agents SDK `tracing_disabled=True`。上报仅包含白名单运行指标与匿名化会话哈希，不发送用户输入、模型回答、提示词、Memory/Wiki/RAG 原文、工具参数/结果或原始身份；关闭监控或凭据缺失降级时业务不受影响。详情、隐私边界、测试结果与性能对照见 [Phase 05.1 可观测性实验报告](PHASE_05_1_OBSERVABILITY.md)。
+Phase 05.1 采用 Langfuse Python SDK `5.3.0` 与现有 Harness/Budget/RunHooks 的手动旁路埋点，保留 OpenAI Agents SDK `tracing_disabled=True`。Phase 05.2 在同一统一模块中补充 RAG 检索（`rag.search`/`rag.read`）、Worker 文档入库独立 Trace（`rag.task` 及 parse/chunk/collection/embed/index/save 子步骤，按实际任务尝试生成 Trace 并以匿名 `taskHash` 聚合同一文档重试）、上下文压缩（`context.compress`）、Memory 读取/更新/压缩（`memory.read`/`memory.update`/`memory.compress`）、Wiki 工具与 Run 结束补写计数、引用校验（`citation.validate`）以及工具结果外部化统计；工具结果外部化等简单统计合并到已有工具 Observation，不新增数据库或监控服务。
+
+Phase 05.3 将生产导出改为 SDK 官方公开配置：使用默认 OTLP 导出器与有界 BatchSpanProcessor 队列（默认 2048，满时丢弃并在限频日志中提示），以 `LANGFUSE_TIMEOUT` 限制单批连接/读取与内置重试总预算，移除对 SDK 私有导出器的包装与连接池清理；导出失败日志按 30 秒窗口限频。`flush()`/`shutdown()` 均在守护线程中执行且只等待有限时间，避免端点挂死阻塞 API/Worker 退出。Worker 监督进程（`serve`）持有一个常驻 Langfuse 客户端，每个任务子进程不再导入 SDK，而是通过标准输出以 `@@POR_TELEMETRY@@` 前缀发送经白名单清洗的阶段元数据（阶段起止、耗时、状态、安全错误类名）；监督进程据此生成 `rag.task` 与子 Span，保持每任务独立子进程隔离和内存释放。子进程不发送原始异常消息、文档正文、路径或标识。关闭监控、凭据缺失或 SDK 初始化失败时所有埋点降级为无操作，健康检查 `python -m por.rag.heartbeat` 仍只依赖标准库与本地心跳文件。
+
+上报仅包含白名单指标与匿名化会话/任务哈希，不发送用户输入、模型回答、提示词、Memory/Wiki/RAG 原文、检索结果、工具参数/结果或原始身份；关闭监控或凭据缺失降级时业务不受影响。详情、隐私边界、测试结果与性能对照见 [Phase 05.1 可观测性实验报告](PHASE_05_1_OBSERVABILITY.md)、[Phase 05.2 业务模块可观测性报告](PHASE_05_2_OBSERVABILITY.md) 与 [Phase 05.3 生产适配与优化报告](PHASE_05_3_OBSERVABILITY.md)。
 
 应用侧可在启动前把经信任的 `por.plugins.McpServer(name, url, token_env)` 元组赋给 `app.state.mcp_servers`。服务只按该列表发现并向业务 Agent 授权工具。凭据从指定环境变量读取。
 
@@ -344,7 +348,7 @@ uv run --locked python scripts/smoke_growth.py
 - **回答与 Wiki 分离**：Agent 在已输出回答后调用 `write_file` / `edit_file` 时，后续简短的 Wiki 确认不再覆盖最终回答；服务端按工具调用轮次选择主回答，重写 SDK 会话的最后一条可见 assistant 消息，使 SSE、`done.answer`、引用结果与会话历史一致。Wiki 写入失败会在回答末尾保留失败说明，写入记录和补写机制不变。
 - **引用规范**：业务提示词不包含具体示例 evidence ID。模型必须把本轮工具返回的完整 evidence ID 放在英文方括号中；`por.citations.sanitize` 把唯一前缀改写为完整 ID、剔除无效/伪造/抄自模板的引用并记录审计列表，前端对被服务端放行的未知引用也不再渲染成来源标签。裸文本 ID 不算引用。
 - **检索纪律**：`needs_personal_evidence` 在三种情况下要求先获取资料证据：本轮带已就绪附件、消息明确指向个人资料/附件/简历等材料、或上一轮助手回答引用过个人资料证据且当前是极短追问（如“预算多少？”“负责人是谁？”“第二页呢？”）。纯闲聊、通用知识以及首轮无上下文的短问句不强制检索。若一次生成未调用任何资料工具，服务端会回滚该轮会话并带系统约束重跑一次；关闭个人检索时工具不暴露且不触发该约束，附件范围始终限定在本轮附件内。
-- **Worker 健康检查与内存**：`python -m por.rag.worker serve` 的监督进程由独立心跳线程每 5 秒原子刷新 `/tmp/growagent-worker.heartbeat`；Compose 探针直接运行标准库模块 `python -m por.rag.heartbeat`，只读取并校验本地心跳（默认 90 秒有效期，timeout 15s / interval 15s / retries 3 / start_period 30s），不导入数据库、SDK 或 HTTP 客户端，不访问外部付费服务。并发解析导致 CPU 接近 0.8 限制时探针仍保持毫秒级启动，心跳过期、缺失或非 Cloud RAG 模式时返回失败。Worker 内存上限 448 MiB、CPU 0.8，API 512 MiB、PostgreSQL 256 MiB。Worker 读取原件校验和与预签名映射哈希均按块流式计算，避免整文件加载；解析在子进程中执行，进程退出释放全部解析器与向量内存。
+- **Worker 健康检查与内存**：`python -m por.rag.worker serve` 的监督进程由独立心跳线程每 5 秒原子刷新 `/tmp/growagent-worker.heartbeat`；Compose 探针直接运行标准库模块 `python -m por.rag.heartbeat`，只读取并校验本地心跳（默认 90 秒有效期，timeout 15s / interval 15s / retries 3 / start_period 30s），不导入数据库、SDK 或 HTTP 客户端，不访问外部付费服务。并发解析导致 CPU 接近 0.8 限制时探针仍保持毫秒级启动，心跳过期、缺失或非 Cloud RAG 模式时返回失败。Worker 内存上限 448 MiB、CPU 0.8，API 512 MiB、PostgreSQL 256 MiB。Worker 读取原件校验和与预签名映射哈希均按块流式计算，避免整文件加载；解析在子进程中执行，进程退出释放全部解析器与向量内存。Phase 05.3 起监督进程在心跳线程之后持有唯一常驻 Langfuse 客户端，任务子进程仅通过 stdout 发送白名单阶段事件、不导入 SDK；监控开启不改变健康检查入口与资源上限（Worker 448 MiB / 0.8 CPU）。
 - **部署包校验**：`deploy/package.ps1` 兼容 Windows 打包宿主 5.1 与 7+，先规范化 `VERSION`、`SHA256SUMS`、`deploy/*` 为 LF + UTF-8 无 BOM，再计算并自检 SHA256；`deploy/ops.sh verify` 会显式拒绝 CRLF 的 `VERSION`/`SHA256SUMS`/`ops.sh` 并执行 `sha256sum -c`。更新前先运行 `bash deploy/ops.sh verify`。
 - **回滚与凭据**：应用版本回滚只回退代码镜像与前端，保留当前 `/srv/growagent/.env`（尤其有效的 `DASHSCOPE_API_KEY`）与数据卷；凭据轮换单独进行。仅当旧版本必须回退数据库结构且已有完整备份时，才按隔离恢复流程处理，不以恢复旧环境文件的方式回退 Key。
 

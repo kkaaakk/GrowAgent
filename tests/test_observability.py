@@ -399,78 +399,58 @@ def test_budget_exceeded_interrupted_tool_not_rejected_and_cancel_level(
     assert agent.attributes["langfuse.observation.level"] == "WARNING"
 
 
-def test_retrying_span_exporter_recovers_without_premature_drop():
-    import time
-
-    from opentelemetry.sdk.trace.export import SpanExportResult
-
-    class FakeSession:
-        def __init__(self):
-            self.closed = 0
-
-        def close(self):
-            self.closed += 1
-
-    class FakeTransport:
-        def __init__(self):
-            self._session = FakeSession()
-
-    class FakeOTLP:
-        def __init__(self):
-            self._client = type("C", (), {"_transport": FakeTransport()})()
-
-    class FakeInner:
-        def __init__(self, outcomes):
-            self.outcomes = list(outcomes)
-            self.calls = 0
-            self.otlp = FakeOTLP()
-            self._exporter = self.otlp
-            self.shutdown_args = []
-            self.flush_calls = []
-
-        def export(self, spans):
-            self.calls += 1
-            outcome = self.outcomes.pop(0)
-            if isinstance(outcome, BaseException):
-                raise outcome
-            return outcome
-
-        def shutdown(self):
-            self.shutdown_args.append("shutdown")
-
-        def force_flush(self, timeout_millis=30000):
-            self.flush_calls.append(timeout_millis)
-            return True
-
-    inner = FakeInner(
-        [SpanExportResult.FAILURE, RuntimeError("boom"), SpanExportResult.SUCCESS]
+def test_sdk_default_exporter_is_official_and_not_private_wrapped(monkeypatch):
+    observability.reset()
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", f"pk-{uuid4().hex}")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", f"sk-{uuid4().hex}")
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("LANGFUSE_TRACING_ENVIRONMENT", "test")
+    monkeypatch.setenv("LANGFUSE_TIMEOUT", "1")
+    settings = Settings(
+        provider="dashscope", model="qwen-plus", observability_enabled=True
     )
-    wrapper = observability._RetryingSpanExporter(
-        inner, max_attempts=3, retry_budget_seconds=10
-    )
-    assert wrapper.export([object()]) == SpanExportResult.SUCCESS
-    assert inner.calls == 3
-    assert inner.otlp._client._transport._session.closed == 2
+    assert observability.configure(settings) is True
+    assert not hasattr(observability, "_RetryingSpanExporter")
+    client = observability._controller.client
+    provider = client._resources.tracer_provider
+    processors = provider._active_span_processor._span_processors
+    assert processors
+    exporter = processors[0]._batch_processor._exporter
+    # Transforming exporter wraps the SDK's stock OTLPSpanExporter; no custom
+    # retry loop or transport monkey patch is installed.
+    inner = getattr(exporter, "_exporter", exporter)
+    assert type(inner).__name__ == "OTLPSpanExporter"
+    assert type(exporter).__name__ in {"OTLPSpanExporter", "LangfuseTransformingSpanExporter"}
+    observability.reset()
 
-    inner_ok = FakeInner([SpanExportResult.SUCCESS])
-    wrapper_ok = observability._RetryingSpanExporter(inner_ok)
-    assert wrapper_ok.export([1]) == SpanExportResult.SUCCESS
-    assert inner_ok.calls == 1
-    assert inner_ok.otlp._client._transport._session.closed == 0
 
-    inner_bad = FakeInner([SpanExportResult.FAILURE] * 5)
-    wrapper_bad = observability._RetryingSpanExporter(
-        inner_bad, max_attempts=3, retry_budget_seconds=10
-    )
-    t0 = time.perf_counter()
-    assert wrapper_bad.export([1]) == SpanExportResult.FAILURE
-    assert inner_bad.calls == 3
-    assert (time.perf_counter() - t0) < 3.0
+def test_rate_limit_filter_suppresses_repeated_messages():
+    import logging
 
-    wrapper.shutdown(timeout_millis=1000)
-    assert inner.shutdown_args == ["shutdown"]
-    assert wrapper.force_flush(timeout_millis=123) is True
-    assert inner.flush_calls == [123]
+    filt = observability._RateLimitFilter(interval=60.0)
+    records = [
+        logging.LogRecord("por.observability", logging.WARNING, __file__, 1, "Observability %s failed error=%s", ("x", "Y"), None)
+        for _ in range(4)
+    ]
+    assert [filt.filter(record) for record in records] == [True, False, False, False]
+
+
+def test_flush_is_bounded_and_never_blocks_caller():
+    class SlowClient:
+        def flush(self):
+            time.sleep(0.5)
+
+    previous = observability._controller._client
+    previous_enabled = observability._controller._enabled
+    try:
+        observability._controller._client = SlowClient()
+        observability._controller._enabled = True
+        started = time.perf_counter()
+        observability.flush(timeout=0.05)
+        assert time.perf_counter() - started < 0.25
+    finally:
+        observability._controller._client = previous
+        observability._controller._enabled = previous_enabled
 
 
 def test_parallel_agents_tools_and_concurrent_run_isolation(monkeypatch, exporter):
@@ -1369,3 +1349,83 @@ def test_integration_langfuse_unreachable_business_continues(obs_service):
         asyncio.run(observability.shutdown(timeout=1.0))
         observability._controller._client = original_client
         observability._controller._enabled = original_client is not None
+
+
+def test_integration_phase052_wiki_deferred_backfill_and_citation_span(
+    obs_service, monkeypatch
+):
+    import por.harness as harness
+
+    client, sid, provider, exporter = obs_service
+
+    def fail_immediate(run_id, entries):
+        raise RuntimeError("SECRET_PERSIST_ERROR")
+
+    monkeypatch.setattr(harness, "write_wiki_changes", fail_immediate)
+    wiki_content = (
+        "---\n"
+        "title: SECRET_WIKI_TITLE\n"
+        "summary: secret summary\n"
+        "tags: [alpha]\n"
+        "---\n\n"
+        "SECRET_WIKI_BODY_MARKER\n"
+    )
+    provider.responses = [
+        '{"route":"learning"}',
+        [
+            (
+                "write_file",
+                {"path": "wiki/SECRET_WIKI_PATH.md", "content": wiki_content},
+            )
+        ],
+        "SECRET_ANSWER_MARKER with bogus citation [KB-3f9a1c2b]",
+    ]
+    response = client.post(
+        "/chat", json=_chat(sid, "save wiki page SECRET_USER_MARKER", False)
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "completed"
+    assert result["answer"].strip() == "SECRET_ANSWER_MARKER with bogus citation"
+    assert result["citations"]["cited"] == []
+    assert result["citations"]["invalid"] == ["kb-3f9a1c2b"]
+
+    spans = _take(exporter)
+    root = _common_tree_checks(spans)
+    assert _meta(root, "status") == "completed"
+    assert _meta(root, "wikiCreates") == 1
+    assert _meta(root, "wikiUpdates") == 0
+    assert _meta(root, "wikiReads") == 0
+    assert _meta(root, "wikiFailures") == 0
+    assert _meta(root, "wikiPersistFailures") == 1
+    assert _meta(root, "wikiDeferredBackfills") == 1
+    assert _meta(root, "wikiAutoSave") is True
+
+    write_span = _named(spans, "tool.write_file")[0]
+    assert _meta(write_span, "wikiOperation") == "create"
+    assert _meta(write_span, "wikiChanged") is True
+    assert _meta(write_span, "wikiVersionUpdated") is True
+    assert _meta(write_span, "wikiIndexUpdated") is True
+    assert _meta(write_span, "wikiPersistOk") is False
+    assert _meta(write_span, "wikiDeferred") is True
+
+    citation = _named(spans, "citation.validate")[0]
+    assert citation.parent.span_id == root.context.span_id
+    assert _meta(citation, "citationEvidenceCount") == 0
+    assert _meta(citation, "citationCandidateCount") == 1
+    assert _meta(citation, "citationValidCount") == 0
+    assert _meta(citation, "citationInvalidCount") == 1
+    assert _meta(citation, "citationRemovedCount") == 1
+    assert _meta(citation, "noAnswer") is False
+    assert _meta(citation, "status") == "ok"
+
+    payload = json.dumps([dict(s.attributes) for s in spans], ensure_ascii=False)
+    for marker in (
+        "SECRET_PERSIST_ERROR",
+        "SECRET_WIKI_TITLE",
+        "SECRET_WIKI_BODY_MARKER",
+        "SECRET_WIKI_PATH",
+        "SECRET_ANSWER_MARKER",
+        "SECRET_USER_MARKER",
+    ):
+        assert marker not in payload

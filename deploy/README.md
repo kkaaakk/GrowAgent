@@ -48,6 +48,14 @@ init 仅运行一次，交互隐藏输入中国大陆百炼 Key 和 demo 的独�
 | POR_ENABLE_TAVILY、TAVILY_API_KEY | 默认禁用。启用需独立搜索密钥并接受查询外发 |
 | 固定配置 | RELEASE 取 VERSION。API_PORT 默认 8000，WORKSPACE 默认 /srv/growagent/workspace，生产保持原值以匹配站点、备份。POR_DATABASE_URL 由 DB_PASSWORD 组装，POR_DB_POOL_SIZE=2、POR_DB_MAX_OVERFLOW=3 限制同步池，异步会话继续 NullPool。POR_ENABLE_MEMORY=true、POR_ENABLE_RAG 默认 false、POR_WORKSPACE_DIR=/workspace。禁用 SDK tracing，限制数值库线程 |
 
+### 可观测性（可选，默认关闭）
+
+- Phase 05.3 起默认 `OBSERVABILITY_ENABLED=false`，未配置 Langfuse 凭据或 SDK 初始化失败时业务仍可正常启动；关闭时不导入 SDK、不创建后台导出线程，Worker 任务子进程无额外初始化。
+- 仅需开启时，用 root 在 `/srv/growagent/.env`（0600）中以安全编辑器加入 `OBSERVABILITY_ENABLED=true`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`、`LANGFUSE_BASE_URL`（US 区 `https://us.cloud.langfuse.com`）、`LANGFUSE_TRACING_ENVIRONMENT=production`；`LANGFUSE_TIMEOUT` 默认 5 秒、`OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS` 默认 5 秒。禁止把真实密钥写入命令行、工单、日志或归档；环境变量由 Compose 透传给 API 与 Worker。
+- 首次升级先以监控关闭启动并完成对话、RAG 入库/检索、Memory/Wiki 冒烟；再启用监控并通过 `bash deploy/ops.sh compose config -q` 与 `up -d` 重建 API/Worker，在 Langfuse 控制台回读测试 Trace，确认 `input/output` 为空且无个人资料。
+- 监控为旁路：OTLP 导出在 SDK 后台线程异步批量执行，队列有界（默认 2048，满时丢弃）、失败批次按 `LANGFUSE_TIMEOUT` 有限重试后丢弃、日志限频；任何上报异常或网络中断不影响业务正确性。Worker 监督进程持有唯一客户端，任务子进程仅发送白名单元数据，仍按任务隔离退出释放内存。
+- 需要立即关闭监控时，将 `OBSERVABILITY_ENABLED=false` 写回 env 并重建 API/Worker（`bash deploy/ops.sh compose up -d --force-recreate api`，RAG 开启时包含 `--profile rag` 的 worker）；无需回滚镜像或删除数据。资源上限维持 API 512 MiB、Worker 448 MiB/0.8 CPU、PostgreSQL 256 MiB，健康检查 `python -m por.rag.heartbeat` 不依赖监控、网络或 SDK。
+
 install 校验（含 `ops.sh verify` 换行与 SHA256 检查）、docker load、创建 10001:10001 模式 0700 的工作区，执行 `docker compose --env-file /srv/growagent/.env -f compose.yaml up -d --wait --wait-timeout 150`（包装器导出 RELEASE），等待 API 与 Worker 健康检查通过，用已认证 /sessions 预热建表。Worker 健康检查由进程内每 5 秒刷新的本地心跳驱动，探针 `python -m por.rag.heartbeat` 仅用标准库读取心跳文件（timeout 15s、interval 15s、retries 3、start_period 30s），不导入数据库或 SDK，不访问 HTTP 端口或付费云服务，空闲和长时间解析任务都不会被误判；心跳过期、缺失或非 Cloud RAG 模式时返回失败。空卷先由官方入口创建 growagent 数据库，init.sql 创建非超级用户并授予库所有权。健康检查实际以应用角色登录。Store.prepare 使用 PostgreSQL 锁、create_all、ensure_columns 和 SDK 初始化，知识表在首个资料请求创建。已有卷不会重跑 init.sql。
 
 脚本首装复制 nginx.conf 到 /etc/nginx/sites-available/growagent，链接到 sites-enabled，nginx -t 后切换 /var/www/growagent/current 和 /srv/growagent/current，启动并重载 Nginx。更新保留现有站点以免覆盖域名和 TLS，需对比新模板，合入安全变更后再 nginx -t 并 reload。API 仅映射 127.0.0.1:8000，数据库无宿主机端口。API 单进程非 root，退出宽限 120 秒。两个容器均自动重启，每个最多 3 份 10 MiB 日志。

@@ -205,5 +205,8 @@ set -a; source .env.cloud-rag; set +a
 
 ## 12. GitHub 收尾与正式发布记录
 
-> 待完成合并与打包后补齐：PR #20 状态、最终 main SHA、CI 结果、离线包路径/大小/SHA256、WorkBuddy 交接提示词路径。
+- PR #20：`https://github.com/kkaaakk/GrowAgent/pull/20`，已更新标题/说明与验证结果，提交 `eb795d96` 的 GitHub Actions CI（`https://github.com/kkaaakk/GrowAgent/actions/runs/52232001200`）通过（Ruff + `pytest -q`）。
+- 合并方式：PR #20 转 Ready 后使用 Merge commit 合并至 `main`；同步本地与远端 `main`，不删除无关分支、不强制推送、不绕过 CI。
+- 最终 `main` 合并提交（完整 40 位 SHA）、离线部署包路径/大小/SHA256、以及在最终 `main` 上构建的校验摘要，随本地交付物 `.tmp/releases/<完整SHA>.tar`、`.tmp/releases/<完整SHA>.tar.sha256`、`.tmp/releases/REPORT-<短SHA>.md`、`.tmp/releases/WorkBuddy-<短SHA>.md` 单独交付，不写入仓库代码树，避免发布元数据改变已通过 CI 的代码树。
+- `main` 上通过的代码树与 PR head（`eb795d96`）一致；后续发布包仅由该最终 `main` 与干净工作区构建。
 
